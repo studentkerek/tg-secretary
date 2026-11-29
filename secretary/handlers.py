@@ -39,7 +39,7 @@ async def _store_connection(bc: Any) -> tuple[bool, bool]:
 async def _connection(ctx: ContextTypes.DEFAULT_TYPE, conn_id: str) -> dict[str, Any] | None:
     """Stored connection; in hosted mode, one made before activation is fetched from Telegram and stored."""
     conn = await db.get_connection(conn_id)
-    if conn is not None or not settings.hosted:
+    if conn is not None and conn["is_enabled"] and conn["can_reply"]:
         return conn
     try:
         bc = await ctx.bot.get_business_connection(conn_id)
