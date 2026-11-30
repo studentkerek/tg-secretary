@@ -172,6 +172,10 @@ def _pay_normalize(value):
 def _pay_customer_claim(value):
     v = _pay_normalize(value)
     # Explicit payment/receipt claims and questions, not routine order assent.
+    if _pay_re.search(r'\b(?:pul|пул|ақша|акша|aqsha|to\'lov|tólem|төлем|тўлов|чек|chek|оплата|деньги|перевод)\b',v) and _pay_re.search(r'\b(?:tush|tústi|t[úu]s|т[үу]с|туш|tashla|tasla|тасла|таста|жибер|yubor|jiber|отправ|перев[её]|оплат|т[өо]ле|to\'la)\w*',v):
+        return True
+    if _pay_re.search(r'^(?:кетти|кәтти|ketti|перев[её]л[а]?|отправил[а]?|оплатил[а]?)\b',v):
+        return True
     if _pay_re.search(r'\b(?:кетти|кәтти|ketti|kettiń|жибердим|jiberdim|отправил[а]?|перев[её]л[а]?)\s+\d', v):
         return True
     if _pay_re.search(r'\b\d[\d .,:]*\s*(?:мың|мын|ming|miń|сум|sum|so\'m)?\s*(?:кетти|ketti|тастадым|tastadım|tashladim|жибердим|jiberdim|перев[её]л[а]?|тастайын|тастайн|tastayın|tashlayin)\b', v):
@@ -218,6 +222,8 @@ async def generate_reply(*args, **kwargs):
     bound = _pay_signature.bind_partial(*args, **kwargs)
     prompt = bound.arguments.get('system_prompt', '')
     user_message = bound.arguments.get('user_message', '')
+    if isinstance(prompt,str) and 'OWNER_PAYMENT_GUARD_V1' in prompt and _pay_customer_claim(user_message):
+        return _pay_pending_reply(user_message)
     result = await _pay_original_generate_reply(*args, **kwargs)
     # Only ordinary replies from the Mini App prompt, not extraction JSON or unrelated tools.
     if not isinstance(prompt, str) or 'OWNER_PAYMENT_GUARD_V1' not in prompt:

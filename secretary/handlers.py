@@ -15,6 +15,7 @@ from .config import settings
 from .prompts import load_system_prompt
 
 log = logging.getLogger(__name__)
+order_reply_hook = None  # set only by the Mini App entrypoint
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +519,14 @@ async def _handle_inbound_text(
     summary_row = await db.get_summary(conn_id=conn_id, chat_id=chat_id)
     summary_text = summary_row["summary"] if summary_row else None
 
-    if await _credit_exhausted():
+    order_answer = None
+    if order_reply_hook is not None and relationship not in ("family", "partner", "close", "innercircle"):
+        try:
+            order_answer = await order_reply_hook(conn_id, chat_id, text_content)
+        except Exception:
+            log.exception("Order processing failed; no automatic reply sent")
+            return
+    if order_answer is None and await _credit_exhausted():
         log.info("chat %s: credit limit reached, no reply", chat_id)
         if await _credit_notice_due():
             await _notify_owner(
@@ -532,7 +540,7 @@ async def _handle_inbound_text(
         else asyncio.create_task(_keep_typing(ctx, conn_id, chat_id))
     )
     try:
-        reply_text = await llm.generate_reply(
+        reply_text = order_answer if order_answer is not None else await llm.generate_reply(
             system_prompt=system_prompt,
             history=history,
             user_message=text_content,
