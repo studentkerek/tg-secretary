@@ -153,3 +153,80 @@ async def _claude_reply(system_prompt: str, history: list[dict[str, Any]], wrapp
         if text:
             return text
     return ""
+
+
+# OWNER_PAYMENT_GUARD_V1 — deterministic safety check after chat generation.
+import inspect as _pay_inspect
+import functools as _pay_functools
+import re as _pay_re
+import unicodedata as _pay_unicode
+
+
+def _pay_normalize(value):
+    value = _pay_unicode.normalize('NFKC', str(value or '')).casefold()
+    for ch in ('’','‘','ʻ','ʼ','`','´'):
+        value = value.replace(ch, "'")
+    return ' '.join(value.split())
+
+
+def _pay_customer_claim(value):
+    v = _pay_normalize(value)
+    # Explicit payment/receipt claims and questions, not routine order assent.
+    if _pay_re.search(r'\b(?:кетти|кәтти|ketti|kettiń|жибердим|jiberdim|отправил[а]?|перев[её]л[а]?)\s+\d', v):
+        return True
+    if _pay_re.search(r'\b\d[\d .,:]*\s*(?:мың|мын|ming|miń|сум|sum|so\'m)?\s*(?:кетти|ketti|тастадым|tastadım|tashladim|жибердим|jiberdim|перев[её]л[а]?|тастайын|тастайн|tastayın|tashlayin)\b', v):
+        return True
+    if _pay_re.search(r'\b(?:т[үу]сти\s*ме|т[үу]ст[іи]ма|тушдими|t[úu]sti\s*me|tushdimi|оплатил[а]?|оплачено|оплата\s+(?:прошла|дошла)|плат[её]ж\s+(?:прош[её]л|дош[её]л)|перевод\s+(?:отправлен|дош[её]л)|деньги\s+(?:отправил[а]?|дошли|пришли)|чек\s+(?:жибердим|отправил[а]?|ташладим|тасладым)|чек\s+ж[өо]нелттим)\b', v):
+        return True
+    if _pay_re.search(r'\b(?:pul|aqsha|aǵsha|ақша|акша|пул|tólem|to\'lov|төлем|тулов|чек|chek|чекни|chekni|деньги|оплату)\b.{0,45}\b(?:tashladim|tasladim|tastadım|tasladım|jiberdim|yubordim|to\'ladim|tóledim|tushdi|tushdimi|t[úu]sti|t[úu]stime|тастадым|тасладым|ташладим|жибердим|юбордим|т[өо]ледим|т[үу]сти|тушди|отправил[а]?|перев[её]л[а]?|поступили|дошли)\b', v):
+        return True
+    return False
+
+
+def _pay_unsafe_reply(value):
+    v = _pay_normalize(value)
+    # Deliberately conservative: uncertain wording is replaced rather than sent.
+    if _pay_re.search(r'\b(?:т[үу]ст[иі]|т[үу]сипти|т[үу]сип\s+тур|t[úu]sti|t[úu]sipti|t[úu]sip\s+tur|tushdi|тушди|келип\s+т[үу]сти|kelip\s+t[úu]sti)\b', v):
+        return True
+    if _pay_re.search(r'\b(?:to\'lov|tólem|төлем|тулов|пул|pul|aqsha|ақша|акша|chek|чек|оплата|плат[её]ж|перевод|деньги|payment|transfer)\b.{0,70}\b(?:tasdiqlandi|tasdiqladim|tastıyıqlandı|тастыйықланды|тастыйыкланды|тасдикланди|қабыл\s+етилди|qabil\s+etildi|qabıl\s+etildi|qabul\s+qilindi|olindi|алынды|получен[аоы]?|получил[а]?|поступил[аои]?|подтвержд[её]н[аоы]?|прош[её]л|прошла|успешно|зачислен[аоы]?|received|confirmed|successful)\b', v):
+        return True
+    if _pay_re.search(r'\b(?:получил[а]?|поступил[аои]?|зачислен[аоы]?)\s+(?:деньги|оплату|плат[её]ж|перевод)\b', v):
+        return True
+    if _pay_re.search(r'\b(?:расч[её]т\s+закрыт|долг\s+(?:закрыт|погашен)|вс[её]\s+оплачено|qarz\s+yopildi|hisob\s+yopildi|қарыз\s+жабылды|есап\s+жабылды)\b',v):
+        return True
+    return False
+
+
+def _pay_pending_reply(value):
+    v = _pay_normalize(value)
+    if _pay_re.search(r'\b(?:оплатил[а]?|оплата|перев[её]л[а]?|перевод|деньги|отправил[а]?|плат[её]ж|спасибо)\b',v):
+        return 'Оплата пока не подтверждена. После проверки сообщим.'
+    if _pay_re.search(r'[а-яёўқғҳүңөә]', v):
+        if _pay_re.search(r'\b(?:пул|ташладим|тушдими|юбордим|тулов|тўлов)\b',v):
+            return 'Xabaringizni oldim. To‘lov hali tasdiqlanmagan. Tekshirgandan keyin xabar beramiz.' if not _pay_re.search(r'[а-я]',v) else 'Хабарингизни олдим. Тўлов ҳали тасдиқланмаган. Текширгандан кейин хабар берамиз.'
+        return 'Хабарыңызды алдым. Төлем еле тастыйықланбаған. Тексерилгеннен кейин хабар беремиз.'
+    if _pay_re.search(r'\b(?:aqsha|ketti|tastadım|tasladım|tólem|jiberdim|tústi|awa)\b',v):
+        return 'Xabarıńızdı aldım. Tólem ele tastıyıqlanbaǵan. Tekserilgennen keyin xabar beremiz.'
+    return 'Xabaringizni oldim. To‘lov hali tasdiqlanmagan. Tekshirgandan keyin xabar beramiz.'
+
+
+_pay_original_generate_reply = generate_reply
+_pay_signature = _pay_inspect.signature(_pay_original_generate_reply)
+
+@_pay_functools.wraps(_pay_original_generate_reply)
+async def generate_reply(*args, **kwargs):
+    bound = _pay_signature.bind_partial(*args, **kwargs)
+    prompt = bound.arguments.get('system_prompt', '')
+    user_message = bound.arguments.get('user_message', '')
+    result = await _pay_original_generate_reply(*args, **kwargs)
+    # Only ordinary replies from the Mini App prompt, not extraction JSON or unrelated tools.
+    if not isinstance(prompt, str) or 'OWNER_PAYMENT_GUARD_V1' not in prompt:
+        return result
+    if not isinstance(result, str) or not result.strip():
+        return result
+    if result.strip().strip('`').strip().upper() in ('NO_REPLY', 'NO REPLY'):
+        return result
+    if _pay_customer_claim(user_message) or _pay_unsafe_reply(result):
+        return _pay_pending_reply(user_message)
+    return result
+
