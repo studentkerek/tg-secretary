@@ -1,5 +1,5 @@
 """Durable order state machine. No payment confirmation or deadline promises."""
-import re, sqlite3, time, unicodedata
+import re, sqlite3, time, unicodedata, json
 
 
 def norm(s):
@@ -9,6 +9,7 @@ def norm(s):
 
 SERVICES=[('guide',r'metodik\s+qo.llanma|metodikalıq\s+qollanba|методик\w*\s+қолланба|методическ\w*\s+пособие'),('lesson',r'dars\s+ishlanma|sabaq\s+islenbe|сабақ\s+исленбе|дарс\s+ишланма|план\s+урока'),('retrain',r'qayta\s+tayyor|qayta\s+tayarla|қайта\s+таяр|переподготов'),('kurs',r'kurs|курс'),('referat',r'referat|реферат'),('ppt',r'prezent|presentation|slayd|слайд|презент'),('maqola',r'maqala|maqola|мақала|макала|статья|статью'),('tezis',r'tezis|тезис'),('crossword',r'kross|crossword|кросс'),('metod',r'metod|метод')]
 NEG=r"\b(?:yo'q|joq|жоқ|жок|йўқ|нет|не\s+(?:надо|начинайте|делайте)|bekor|бийкар|отмен\w*|qimmat|qımbat|қымбат|кымбат|дорого|arzon|arzan|арзан|скидк\w*|chegirma|biraq|biroq|lekin|бирақ|бирак|бірақ|но|однако|кут\w*|kuti\w*|подожд\w*|кейин|keyin)\b"
+REFUSAL=r"\b(?:yo'q|joq|жоқ|жок|йўқ|нет|не\s+(?:надо|начинайте|делайте)|bekor|бийкар|отмен\w*|qimmat|qımbat|қымбат|кымбат|дорого|arzon|arzan|арзан|скидк\w*|chegirma|подожд\w*)\b"
 YES=r"^(?:ha|xa|xo'p|hop|ho'p|xop|mayli|roziman|awa|áwa|aua|axa|aha|maqul|maqúl|аўа|ауа|ава|аха|мақул|ҳа|ха|хоп|майли|да|хорошо|согласен|согласна|ok|okay|ок|👍|👌|✅|ishlay\s*bering|ishlayvering|boshlayvering|isley\s+beri[nń]|ислей\s+бери[нң]|начинайте|делайте)(?=$|[\s,.!;:👍👌✅])"
 
 def affirmative(s):
@@ -61,19 +62,130 @@ LABELS={
 'ru':('Итого','Начинать работу? Ответьте Да или 👍.','Заявка сохранена. Владелец проверит заказ.','сум','стр.','слайд','вопрос','шт.')}
 NAMES={'referat':('Referat','Referat','Реферат','Реферат','Реферат'),'kurs':('Kurs ishi','Kurs jumısı','Курс жумысы','Курс иши','Курсовая работа'),'ppt':('Prezentatsiya','Prezentaciya','Презентация','Презентация','Презентация'),'maqola':('Maqola','Maqala','Мақала','Мақола','Статья'),'tezis':('Tezis','Tezis','Тезис','Тезис','Тезисы'),'crossword':('Krossvord','Krossvord','Кроссворд','Кроссворд','Кроссворд'),'lesson':('Dars ishlanmasi','Sabaq islenbesi','Сабақ исленбеси','Дарс ишланмаси','План урока'),'guide':('Metodik qo‘llanma','Metodikalıq qollanba','Методикалық қолланба','Методик қўлланма','Методическое пособие'),'metod':('Metodlar','Metodlar','Методлар','Методлар','Методы'),'retrain':('Qayta tayyorlash','Qayta tayarlaw','Қайта таярлаў','Қайта тайёрлаш','Переподготовка')}
 
+# Amounts are configured by the owner; no model may choose a monetary amount.
+EXTRAS = {
+    'screenshots': (2000, r"skrinshot|screenshot|скриншот|скриншотлар|экран\w*\s+сним" , ('Skrinshotlar','Skrinshotlar','Скриншотлар','Скриншотлар','Скриншоты')),
+    'formulas': (2000, r"mathtype|math type|formul\w*|формул\w*", ('Murakkab formulalar','Formulalar','Формулалар','Формулалар','Формулы')),
+    'citations': (1500, r"snoska|сноск\w*|footnote|izohli\s+havola|silteme|сілтеме", ('Snoskalar','Siltemeler','Сноскалар','Сноскалар','Сноски')),
+    'diagrams': (1500, r"diagramm?\w*|diagram\w*|grafik\w*|график\w*|диаграмм\w*|chizma\w*|sızılma\w*|сызылма\w*|чизма\w*|черт[её]ж\w*", ('Chizma va diagrammalar','Sızılma hám diagrammalar','Сызылма ҳәм диаграммалар','Чизма ва диаграммалар','Чертежи и диаграммы')),
+    'special_layout': (1000, r"maxsus\s+(?:shablon|format|dizayn)|individual\s+dizayn|arnawlı\s+(?:dizayn|format)|арнаўлы\s+(?:дизайн|формат)|махсус\s+(?:шаблон|дизайн|формат)|индивидуальн\w*\s+(?:дизайн|оформлен)|сложн\w*\s+оформлен", ('Maxsus format','Arnawlı format','Арнаўлы формат','Махсус формат','Особое оформление')),
+}
+DEFAULT_POLICY={'smart_pricing':True,'extra_percent':20,'extra_limit':5000, **{'extra_'+k:v[0] for k,v in EXTRAS.items()}}
+
+def policy(c):
+    result=DEFAULT_POLICY.copy()
+    for row in c.execute('SELECT key,value FROM meta'):
+        k,v=row
+        if k in result:
+            try: result[k]=(v=='on') if k=='smart_pricing' else max(0,int(v))
+            except (ValueError,TypeError): pass
+    return result
+
+def requirement_changes(text):
+    # Match explicit requirements, including short follow-up messages. Negative requests remove a charge.
+    found={}
+    for k,(_,pat,_) in EXTRAS.items():
+        for m in re.finditer(pat,norm(text)):
+            before=norm(text)[max(0,m.start()-28):m.start()]
+            after=re.sub(r'^\w+', '', norm(text)[m.end():m.end()+45])
+            neg=bool(re.search(r"(?:\b(?:bez|без|не нужно|не надо|не нужны|no|without)\s*)$",before) or re.match(r"\s*(?:[-–]\s*)?(?:shart emas|kerak emas|kerek emes|bolmasin|bo'lmasin|болмасын|болмасин|керек емес|керак эмас|қоспа\w*|қосба\w*|qo'shma\w*|qospa\w*|не нуж\w*|не надо|не требу\w*|siz\b)",after))
+            # Questions about a requirement alone should not add a charge.
+            if '?' in text and not re.search(r"kerak|kerek|қос|керак|керек|нуж|добав|qo'sh|qos|bo'lsin|bolsın|болсын",norm(text)): continue
+            found[k]=not neg
+    return found
+
+UNKNOWN_PATTERNS = [
+    ('Diplom ishi',r"diplom|диплом"),('Biznes reja',r"biznes\s+reja|бизнес[ -]план|бизнес\s+реже"),
+    ('Loyiha',r"loyiha|joybar|joybarı|жойбар|лойиҳа|проект|proyekt|proekt|project"),
+    ('Laboratoriya ishi',r"laboratoriya|лаборатор\w*"),('Amaliy ish',r"amaliy\s+ish|ámeliy\s+jumıs|амелий\s+жумыс|практическ\w*\s+работ"),
+    ('Dastur',r"dastur|programma|программа|дастур"),('Veb sayt',r"veb\s*sayt|web\s*site|веб[ -]?сайт|сайт"),
+    ('Tarjima',r"tarjima|awdarma|аўдарма|таржима|перевод\s+текста"),('Test',r"test\w*|тест\w*"),
+    ('Diplom taqdimoti',r"diplom\s+taqdimot"),('Infografika',r"infografika|инфографик\w*"),
+]
+def unknown_service(text):
+    v=norm(text)
+    if re.search(REFUSAL,v): return None
+    if not re.search(r"kerak|kerek|керек|керак|исле|isle|ishla|tayyor|таяр|тайёр|нуж|сдела|подготов|narx|qancha|қанша|канша|цена|сколько|buyurt|буйырт",v): return None
+    for name,pat in UNKNOWN_PATTERNS:
+        m=re.search(pat,v)
+        if m: return m.group(0)
+    return None
+
+def custom_details(text, rates, fields=None):
+    result=dict(fields or {})
+    v=norm(text)
+    matches=[]
+    for r in rates:
+        if not r['code'].startswith('custom_'): continue
+        for a in [r['name'],*(r.get('aliases') or '').split(',')]:
+            a=norm(a)
+            if a and re.search(r'(?<!\w)'+re.escape(a)+r'(?!\w)',v):
+                matches.append(r); break
+    if result.get('service'):
+        r=next((r for r in rates if r['code']==result['service']),None)
+        if r:
+            q=quantity_for_unit(text,r['unit'])
+            if q: result['quantity']=q
+            elif requirement_changes(text) and r['unit']!='dona' and result.get('quantity') and not re.search(r'(?:referat|реферат|kurs|курс|slayd|слайд)\w*\s+\d{1,4}\b',v): result.pop('quantity',None)
+        return result
+    if len(matches)!=1: return result
+    r=matches[0]; result['service']=r['code']
+    q=quantity_for_unit(text,r['unit'])
+    if q: result['quantity']=q
+    elif r['unit']=='dona': result['quantity']=1
+    else: result.pop('quantity',None)
+    return result
+
+def quantity_for_unit(text,unit):
+    patterns={'bet':r'bet\w*|бет\w*|страниц\w*|стр\.?','slayd':r'slayd\w*|слайд\w*','savol':r'savol\w*|soraw\w*|сораў\w*|савол\w*|вопрос\w*','dona':r'dona|dana|дана|шт\b'}
+    pat=patterns.get(unit)
+    if not pat: return None
+    nums=re.findall(r'(?<!\d)(\d{1,4})\s*(?:'+pat+r')',norm(text))
+    return int(nums[0]) if len(set(nums))==1 and 0<int(nums[0])<=10000 else None
+
+def extra_keys(o):
+    try: return set(json.loads(o.get('extra_keys') or '[]')) & EXTRAS.keys()
+    except (TypeError,ValueError): return set()
+
+def price_extras(o, keys, cfg):
+    base=int(o['quantity'] or 0)*int(o['unit_price'] or 0)
+    # Complex presentation tariff already includes complex/custom design.
+    chargeable=keys-({'special_layout'} if o['rate_code']=='ppt_complex' else set())
+    limit=min(base*cfg['extra_percent']//100,cfg['extra_limit']) if cfg['smart_pricing'] else 0
+    # Allocate within the aggregate ceiling, keeping each individual charge visible.
+    lines={}
+    for k in EXTRAS:
+        if k in chargeable:
+            value=min(cfg['extra_'+k],max(0,limit-sum(lines.values())))
+            if value: lines[k]=value
+    return base,lines
+
+EXTRA_HEADERS={'uz':('Asosiy narx','Qo‘shimcha talablar uchun','Qo‘shimcha talab bo‘lsa, oldindan ayting.'),'qq':('Tiykarǵı baha','Qosımsha talaplar ushın','Qosımsha talap bolsa, aldın ala aytıń.'),'qqc':('Тийкарғы баҳа','Қосымша талаплар ушын','Қосымша талап болса, алдын ала айтың.'),'uzc':('Асосий нарх','Қўшимча талаблар учун','Қўшимча талаб бўлса, олдиндан айтинг.'),'ru':('Основная стоимость','Дополнительные требования','Если есть дополнительные требования, сообщите заранее.')}
+
 def quote(o,lang):
     total,question,_,currency,*units=LABELS[lang]
     idx=list(LABELS).index(lang); base=o['rate_code'].split('_')[0]
     name=NAMES.get(base,(o['service'],)*5)[idx]
     unit=units[['bet','slayd','savol','dona'].index(o['unit'])] if o['unit'] in ('bet','slayd','savol','dona') else o['unit']
     fmt=lambda n:f'{n:,}'.replace(',',' ')
-    return f"{name}: {o['quantity']} {unit} × {fmt(o['unit_price'])} {currency}\n{total}: {fmt(o['total'])} {currency}\n{question}"
+    if o['rate_code'].startswith('custom_'): name=o['service']
+    base_amount=o['quantity']*o['unit_price']
+    first, extra, note=EXTRA_HEADERS[lang]
+    lines=[f"{name}: {o['quantity']} {unit} × {fmt(o['unit_price'])} {currency} = {fmt(base_amount)} {currency}"]
+    charges=json.loads(o.get('extra_breakdown') or '{}')
+    if charges:
+        lines.append(extra+':')
+        lines.extend(f"• {EXTRAS[k][2][idx]}: +{fmt(v)} {currency}" for k,v in charges.items() if k in EXTRAS)
+    lines.extend([f"{total}: {fmt(o['total'])} {currency}",note,question])
+    return '\n'.join(lines)
 
 
 def migrate(c):
     cols={r[1] for r in c.execute('PRAGMA table_info(orders)')}
-    for name,typ in [('rate_code','TEXT'),('quote_text','TEXT'),('quote_id','INTEGER'),('confirmed_id','INTEGER'),('updated','INTEGER'),('customer_lang','TEXT')]:
+    for name,typ in [('rate_code','TEXT'),('quote_text','TEXT'),('quote_id','INTEGER'),('confirmed_id','INTEGER'),('updated','INTEGER'),('customer_lang','TEXT'),('extra_keys',"TEXT DEFAULT '[]'"),('extra_breakdown',"TEXT DEFAULT '{}'"),('base_total','INTEGER'),('extra_total','INTEGER DEFAULT 0')]:
         if name not in cols: c.execute(f'ALTER TABLE orders ADD COLUMN {name} {typ}')
+    c.execute('CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT)')
+    if 'aliases' not in {r[1] for r in c.execute('PRAGMA table_info(rates)')}: c.execute("ALTER TABLE rates ADD COLUMN aliases TEXT DEFAULT ''")
     c.execute('CREATE TABLE IF NOT EXISTS order_events(message_id INTEGER PRIMARY KEY, processed INTEGER NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_orders_chat_status ON orders(conn_id,chat_id,status,id)')
 
@@ -93,19 +205,28 @@ def process(c,event,fields,customer):
     elif event['role']=='user':
         if f.get('payment_claim'):
             c.execute('INSERT INTO order_events VALUES(?,?)',(mid,now)); return None
-        service=f.get('service'); qty=f.get('quantity'); explicit=bool(service and (qty is None or (type(qty) is int and 1<=qty<=10000)))
+        changes=requirement_changes(text)
+        # AI may only classify a literal latest-message phrase; it cannot set a price.
+        changes.update({k:v for k,v in f.get('extra_changes',{}).items() if k in EXTRAS and k not in changes and type(v) is bool})
+        previous_keys=extra_keys(o) if o else set()
+        new_keys=(previous_keys | {k for k,v in changes.items() if v}) - {k for k,v in changes.items() if not v}
+        changed=new_keys!=previous_keys
+        service=f.get('service'); qty=f.get('quantity')
+        if o and changes and not service: qty=quantity_for_unit(text,o['unit'])
+        explicit=bool(service and (qty is None or (type(qty) is int and 1<=qty<=10000)))
         # Do not interpret payment, attachments, or rejection as consent.
-        if o and o['status']=='negotiating' and o['quote_id'] and mid>o['quote_id'] and affirmative(text) and not (f.get('payment_claim')) and not (service and service!=o['rate_code']) and not (qty and qty!=o['quantity']):
+        if o and o['status']=='negotiating' and o['quote_id'] and mid>o['quote_id'] and affirmative(text) and not changed and not (f.get('payment_claim')) and not (service and service!=o['rate_code']) and not (qty and qty!=o['quantity']):
             c.execute("UPDATE orders SET status='new',confirmed_id=?,evidence=?,notified=0,updated=? WHERE id=? AND status='negotiating'",(mid,text[:500],now,oid))
             o['status']='new'
-        elif explicit and (not o or (o['status']=='new' and (service!=o['rate_code'] or (qty and qty!=o['quantity']) or (f.get('topic') and o['topic']!='Mavzu aniqlashtirilmoqda' and f['topic']!=o['topic'])))) and not f.get('payment_claim') and not re.search(NEG,norm(text)):
+        elif explicit and (not o or (o['status']=='new' and (service!=o['rate_code'] or (qty and qty!=o['quantity']) or (f.get('topic') and o['topic']!='Mavzu aniqlashtirilmoqda' and f['topic']!=o['topic'])))) and not f.get('payment_claim') and not re.search(REFUSAL,norm(text)):
             rate=c.execute('SELECT * FROM rates WHERE code=?',(service,)).fetchone()
             if rate:
                 r=dict(rate); qty=qty or 0; oid=c.execute("INSERT INTO orders(conn_id,chat_id,source_id,customer,service,topic,quantity,unit,unit_price,total,language,deadline,notes,evidence,status,paid,created,notified,rate_code,updated,customer_lang) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'negotiating',0,?,1,?,?,?)",(cid,chat,mid,customer[:180],r['name'],f.get('topic') or 'Mavzu aniqlashtirilmoqda',qty,r['unit'],r['price'],qty*r['price'],f.get('language',''),f.get('deadline',''),f.get('notes',''),'',now,service,now,language(text))).lastrowid
                 o=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
+                previous_keys=set(); new_keys={k for k,v in changes.items() if v}; changed=bool(new_keys)
         elif o and o['status']=='negotiating':
             # Revised quantity/service => invalidate previous quote and require fresh confirmation.
-            if re.search(NEG,norm(text)):
+            if (re.search(REFUSAL,norm(text)) and not changed) or re.search(r'\b(?:bekor|бийкар|отмен\w*)\b',norm(text)):
                 c.execute("UPDATE orders SET quote_id=NULL,quote_text=NULL,updated=? WHERE id=?",(now,oid)); o['quote_id']=None; o['quote_text']=None
                 if re.search(r"\b(?:bekor|бийкар|отмен\w*)\b",norm(text)):
                     c.execute("UPDATE orders SET status='cancelled' WHERE id=?",(oid,)); o['status']='cancelled'
@@ -115,11 +236,24 @@ def process(c,event,fields,customer):
                     c.execute('UPDATE orders SET rate_code=?,service=?,quantity=?,unit=?,unit_price=?,total=?,quote_id=NULL,quote_text=NULL,updated=? WHERE id=?',(r['code'],r['name'],n,r['unit'],r['price'],n*r['price'],now,oid))
                     o=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
         if o:
+            # A changed paid/accepted order is never silently increased; paid orders require manual review.
+            if o['status']=='new' and changed and not o['paid'] and o.get('rate_code') and price_extras(o,new_keys,policy(c))[0]+sum(price_extras(o,new_keys,policy(c))[1].values())!=o['total']:
+                c.execute("UPDATE orders SET status='negotiating',quote_id=NULL,quote_text=NULL,confirmed_id=NULL,evidence='',notified=1 WHERE id=?",(oid,))
+                o['status']='negotiating'; o['quote_text']=None
+            if o['status']=='negotiating' and (changed or not o.get('quote_text')):
+                base,charges=price_extras(o,new_keys,policy(c))
+                c.execute('UPDATE orders SET base_total=?,extra_total=?,extra_keys=?,extra_breakdown=?,total=?,quote_text=NULL,quote_id=NULL,updated=? WHERE id=?',(base,sum(charges.values()),json.dumps(sorted(new_keys)),json.dumps(charges),base+sum(charges.values()),now,oid))
+            if o['status']=='new' and changed and not o['paid']:
+                c.execute('UPDATE orders SET extra_keys=? WHERE id=?',(json.dumps(sorted(new_keys)),oid))
+            if changes:
+                # Store requirement details even if price ceiling is reached.
+                notes=(o.get('notes') or '')
+                if text.strip() not in notes.split('\n'): f['notes']=(notes+'\n'+text.strip()).strip()[-2000:]
             for key in ('topic','language','deadline','notes'):
                 val=f.get(key)
                 if isinstance(val,str) and val.strip(): c.execute(f'UPDATE orders SET {key}=?,updated=? WHERE id=? AND status IN (\'new\',\'negotiating\')',(val.strip()[:{'topic':500,'language':100,'deadline':150,'notes':2000}[key]],now,oid))
             o=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
-            if o['status']=='negotiating' and o['rate_code'] and o['quantity']>0 and not o['quote_text'] and not re.search(NEG,norm(text)):
+            if o['status']=='negotiating' and o['rate_code'] and o['quantity']>0 and not o['quote_text'] and (changed or not re.search(REFUSAL,norm(text))):
                 q=quote(o,o['customer_lang'] or language(text)); c.execute('UPDATE orders SET quote_text=?,updated=? WHERE id=?',(q,now,oid))
     c.execute('INSERT INTO order_events VALUES(?,?)',(mid,now))
     return oid

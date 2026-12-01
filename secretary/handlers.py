@@ -520,7 +520,7 @@ async def _handle_inbound_text(
     summary_text = summary_row["summary"] if summary_row else None
 
     order_answer = None
-    if order_reply_hook is not None and relationship not in ("family", "partner", "close", "innercircle"):
+    if order_reply_hook is not None and relationship not in ("family", "partner", "close", "innercircle", "friend", "bff", "gf", "work", "close_friend"):
         try:
             order_answer = await order_reply_hook(conn_id, chat_id, text_content)
         except Exception:

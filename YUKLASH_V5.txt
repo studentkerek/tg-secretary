@@ -1,0 +1,32 @@
+STUDENT KEREK — BUYURTMALAR V5
+Asos: foydalanuvchi yuborgan tg-secretary-main.zip (04475088e143ada7715d789d938b90ec7dd6293f).
+
+1. Telegram botda /pause yuboring. Railway Volume /data va DB_PATH sozlamalarini saqlang.
+   Imkon bo'lsa secretary.db va student_kerek.db bazalarini zaxiralang (Railway Volume backup).
+2. ZIPni ochmasdan GitHub tg-secretary repository ildiziga yuklang, Commit changes.
+3. tg-secretary Codespaces terminalida:
+   git pull --ff-only origin main
+   unzip -o "Student_Kerek_V5_update.zip"
+   python3 -m unittest discover -s tests -p order_flow_test.py -v
+   python3 -m py_compile secretary/miniapp.py secretary/handlers.py secretary/llm.py secretary/order_flow.py
+   git add secretary/miniapp.py secretary/miniapp.html secretary/handlers.py secretary/llm.py secretary/order_flow.py tests/order_flow_test.py
+   git commit -m "Student Kerek V5 durable order flow"
+   git push origin main
+   ZIP nomida (1) kabi qo'shimcha bo'lsa, unzip buyrug'ida aniq nomini yozing.
+4. Railway Deployments ACTIVE bo'lsin. Start command avvalgidek:
+   uv run python -m secretary.miniapp
+   Tokenlar, domen, API, narxlar, kutish vaqtlari va volume o'zgarmaydi.
+5. Botda /resume. Mini App Sozlamalar: Buyurtmalarni aniqlash yoqilganligini tekshiring.
+   Test mijoz: 15 bet referat kerak -> Kelishilmoqda -> avtomatik 15000 so'm narx va rozilik savoli.
+   Mijoz: Awa isley beriń. Erteń saat 12:00 ge kerek -> Qoralama, 15000 so'm, to'lanmagan.
+   Mijoz: Кетти 260 -> to'lov tekshirilishi kutiladi; paid o'zgarmaydi.
+   Mini App egasi buyurtmani tasdiqlaydi va bankni tekshirgach to'lovni alohida belgilaydi.
+
+MUHIM:
+- Birinchi ishga tushishda eski suhbatlar avtomatik qayta tahlil qilinmaydi. Eski o'tkazilgan buyurtmalarni qo'lda kiriting.
+- Bazadagi narxlar/avvalgi buyurtmalar saqlanadi: faqat qo'shimcha ustun va jadval qo'shiladi.
+- Odatda bir chatda bitta kelishilayotgan buyurtma kuzatiladi; ko'p ishli murakkab kelishuvlarni egasi tekshiradi.
+- Reaksiya sifatida bosilgan emoji Telegram Business oqimida kafolatlanmaydi, alohida xabar sifatida yuborilgan emoji ishlaydi.
+- AI faqat noaniq tafsilotlar uchun yordam beradi; API xatosida tafsilotlar aniqlanmay qolishi mumkin. Ma'lumotlar bazasi yozuvi xatosida worker qayta urinadi.
+- Jonli Telegram/Railway sinovi bajarilmagan. Mahalliy: 19 SQLite test, 15 payment check, mock integratsiya, Python/JS sintaksisi.
+- Muammo bo'lsa /pause yuboring, Railway loglarida Order worker retry yoki Order processing failed yozuvlarini tekshiring. Tokenlarni oshkor qilmang.

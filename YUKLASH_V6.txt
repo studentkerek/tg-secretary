@@ -1,0 +1,36 @@
+STUDENT KEREK — V6: AQLLI NARXLAR VA YANGI XIZMATLAR
+Asos: 2026-11-30 GitHub tg-secretary-main.zip (1e5b8f3df6cf061e43f90627c4de6dc0ff89c7d0).
+
+O'RNATISH (oldingi V5 ishlayotgan repository uchun)
+1. Telegram botga /pause yuboring. Railway Volume va DB_PATH sozlamasini o'zgartirmang. secretary.db hamda student_kerek.db zaxirasini oling.
+2. Student_Kerek_V6_update.zip ni GitHub repository ildiziga yuklang va Commit changes ni bosing.
+3. Codespaces terminalida quyidagi buyruqlarni bajaring:
+   git pull --ff-only origin main
+   unzip -o Student_Kerek_V6_update.zip
+   python3 -m unittest discover -s tests -p '*_test.py' -v
+   python3 -m py_compile secretary/miniapp.py secretary/order_flow.py
+   git add secretary/miniapp.py secretary/miniapp.html secretary/order_flow.py tests/smart_pricing_test.py YUKLASH_V6.txt
+   git commit -m "Student Kerek V6 smart pricing"
+   git push origin main
+4. Railway deploy ACTIVE bo'lganda botda /resume yuboring. Start command avvalgidek: uv run python -m secretary.miniapp
+5. Mini App'ni yangilang. Narxlar va Sozlamalar bo'limlarini tekshiring.
+
+YANGI XIZMAT QO'SHISH
+Narxlar > + Xizmat. Xizmat nomi, birligi (bet, slayd, savol, dona), narxi, o'zbek/qoraqalpoq/ruscha muqobil nomlarini vergul bilan kiriting. Masalan: Loyiha, dona, 25000, proyekt, joybar, проект. Bu faqat misol narx; haqiqiy qiymatni egasi tanlaydi.
+Narxi noma'lum xizmat so'rovlari Narxlar ostidagi Yangi xizmat so'rovlari bo'limiga chiqadi. Narx belgilash orqali tarif yaratish mumkin. Yangi tarif keyingi mos keladigan xabarlarda ishlaydi. Avvalgi xabarga avtomatik qaytib narx yuborilmaydi.
+
+NARX SIYOSATI
+Sozlamalar > Aqlli narx hisoblash / Yangi xizmatlarni aniqlash tugmalari. Qo'shimcha narx siyosati bo'limida barcha qiymatlar o'zgaradi. Dastlab: skrinshot 2000, formula 2000, snoska 1500, chizma va diagramma 1500, maxsus format 1000 so'm (har buyurtma uchun bir martalik). Jami ustama asosiy summaning 20 foizidan ham, 5000 so'mdan ham oshmaydi. Standart shrift, interval, oddiy adabiyotlar va muddat uchun avtomatik ustama yo'q. Murakkab prezentatsiyada maxsus format ikkinchi marta qo'shilmaydi.
+
+SINOV
+Mijoz: 15 bet referat kerak -> 15 000 so'm.
+Mijoz: Skrinshotlar ham kerak -> 17 000 so'm, yangi tasdiq so'raladi.
+Mijoz: MathType formulalar ham kerak -> 18 000 so'm (20% limit).
+Mijoz: Ha -> faqat yangi narx yuborilgandan so'ng qoralamaga o'tadi.
+Bir xil talab takrorlansa narx qayta oshmaydi. To'langan buyurtmalar va ish jarayonidagi narx avtomatik o'zgarmaydi. AI noma'lum talab uchun mustaqil pul miqdori belgilamaydi. Noaniq yoki murakkab buyurtmalarni egasi ko'rib chiqadi.
+
+MUHIM
+- Mavjud SQLite narxlari (masalan kurs ishi 3000 bo'lsa) va buyurtmalar, DB saqlangan sharoitda, migratsiyada o'chirilmaydi. Yangi ustunlar/jadvallar qo'shiladi. Dastlabki ustama qiymatlari sozlamadan tahrirlanadi.
+- Bitta chatda bitta faol kelishuv nazorati V5 dagidek. Oldingi suhbatlar orqaga qarab qayta tahlil qilinmaydi. AI yangi xizmat yoki talabni noto'g'ri tushunishi mumkin; egasi tarif va hisoblarni tekshirib turishi kerak.
+- Mahalliy 53 test bajarildi (19 eski test takroriy meros bo'lib ham ishga tushadi, 15 yangi maxsus test); Python/JS sintaksisi va FastAPI+SQLite migratsiya sinovi o'tdi. Telegram/model integratsiyasi maket bilan tekshirildi, jonli Railway/Telegram va real brauzer sinovi bajarilmadi (brauzer binari mavjud emas).
+- Xato bo'lsa /pause, Railway logs ni tekshiring. Tokenlarni oshkor qilmang. Oldingi Git commit orqali kodga qaytish mumkin; DB zaxirasi kerak.
