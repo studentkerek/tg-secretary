@@ -50,7 +50,7 @@ def details(text):
         if m: fields[key]=m.group(1).strip()[:500 if key=='topic' else 1200]
     m=re.search(r'\b(?:ertaga|erteńge|erteń|erten|ertenge|bugun|búgin|бүгин|бугин|бугун|ертен|ертең|эртага|завтра|сегодня|послезавтра|\d{1,2}(?:[-–]\d{1,2})?\s*(?:kun|kún|күн|кун|дн[яей]+))\b[^\n.!?]*',text,re.I)
     if m: fields['deadline']=m.group(0).strip()[:150]
-    m=re.search(r'(?:o.zbekcha|uzbekcha|qaraqalpaqsha|qoraqalpoqcha|ruscha|русском|русский|қарақалпақша|каракалпакша|ўзбекча|узбекча|латын|latin|кирилл)',v)
+    m=re.search(r'(?:o.zbekcha|uzbekcha|qaraqalpaqsha|qoraqalpoqcha|qaraqalpaq tilinde|qaraqalpaq\s+tilinde|qoraqalpoq\s+tilida|o.zbek\s+tilida|rus\s+tilida|ruscha|русском|русский|қарақалпақша|каракалпакша|ўзбекча|узбекча|латын|latin|кирилл)',v)
     if m: fields['language']=m.group(0)[:100]
     return fields
 
@@ -176,6 +176,10 @@ def quote(o,lang):
     if charges:
         lines.append(extra+':')
         lines.extend(f"• {EXTRAS[k][2][idx]}: +{fmt(v)} {currency}" for k,v in charges.items() if k in EXTRAS)
+    if o.get('topic') and o['topic']!='Mavzu aniqlashtirilmoqda':
+        lines.append(('Mavzu','Tema','Тема','Мавзу','Тема')[idx]+': '+o['topic'])
+    if o.get('language'):
+        lines.append(('Til','Til','Тил','Тил','Язык')[idx]+': '+o['language'])
     lines.extend([f"{total}: {fmt(o['total'])} {currency}",note,question])
     return '\n'.join(lines)
 

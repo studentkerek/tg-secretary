@@ -46,3 +46,6 @@ prompts/contacts/*.txt
 # Your real personas. The shipped <rel>.example.txt files are the fallback.
 prompts/personas/*.txt
 !prompts/personas/*.example.txt
+
+# AI Studio private output files
+studio_files/

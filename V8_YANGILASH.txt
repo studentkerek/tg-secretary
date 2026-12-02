@@ -1,0 +1,53 @@
+STUDENT KEREK V8 — AI STUDIO
+============================
+V7 bazasiga qo‘shilgan. V7 tariflari, mijoz papkasi, buyurtmalar saqlanadi.
+Avval Railway'dagi SQLite bazalar va volume'ning zaxira nusxasini oling.
+GitHub Codespaces terminalida V8 ZIP repo asosiy papkasida bo‘lsin:
+
+  cd /workspaces/tg-secretary
+  git pull --ff-only origin main
+  unzip -o Student_Kerek_V8_update.zip
+  rm Student_Kerek_V8_update.zip
+  git add secretary/ai_studio.py secretary/miniapp.py secretary/miniapp.html secretary/order_flow.py secretary/handlers.py tests/ai_studio_test.py .gitignore .env.example V8_YANGILASH.txt
+  git status
+  git commit -m "Student Kerek V8 AI Studio"
+  git push origin HEAD
+
+Agar ZIP GitHub'ga oldin commit qilingan bo‘lsa, git add -u -- Student_Kerek_V8_update.zip ham bajaring (faqat tracked ZIP uchun).
+Agar git pull xato bersa, to‘xtang. .env, secret key yoki SQLite fayllarni commit qilmang.
+
+RAILWAY
+1. OpenAI platform: https://platform.openai.com/api-keys — API kalit oling.
+2. https://platform.openai.com/settings/organization/billing/overview — alohida API balansini to‘ldiring. ChatGPT Plus bunga kirmaydi.
+3. Railway > mavjud bot service > Variables:
+   OPENAI_API_KEY = shaxsiy OpenAI API kaliti
+   DOCUMENT_AI_MODEL = gpt-6.2-sol
+   Oldingi barcha variables, BOT token, OWNER_USER_ID, DB_PATH va volume saqlansin.
+4. Railway Start Command (V7 folder sync saqlanishi uchun Telethon ham kiritilgan):
+   uv run --with 'python-docx>=1.1,<2' --with 'python-pptx>=1.0,<2' --with 'openpyxl>=3.1,<4' --with 'telethon>=1.40,<2' python -m secretary.miniapp
+   Ulanish sozlangan bo‘lmasa Telethon mavjudligi Telegram akkauntga o‘zi kirmaydi.
+5. Railway deploy Active bo‘lgach, Mini Appni yoping va oching. Botga shaxsiy /start yuboring.
+6. AI Studio > API ulangan holati faqat kalit mavjudligini bildiradi, haqiqiy tekshiruv birinchi ishda amalga oshadi.
+
+QANDAY ISHLAYDI
+* Avtomatik bajarish yangi o‘rnatishda O‘CHIQ. Avval qo‘lda bitta buyurtmani sinang.
+* Sozlamalar > AI buyurtmani avtomatik bajaradi: yoqsangiz, faqat yangi mijozdan yuborilgan aniq taklifga Ha/👍/OK kabi mustaqil rozilik, to‘liq mavzu/til/miqdor/narx bilan avtomatik ish boshlanadi.
+* Sozlamalar > Avval to‘lovni tasdiqlash: ixtiyoriy, dastlab o‘chiq. Yoqilgan bo‘lsa, to‘lovni tasdiqlagach buyurtmadagi AI ruxsat tugmasini bosing. Hech qachon chek yoki mijoz xabari to‘lov tasdig‘i hisoblanmaydi.
+* Narx taklifidan keyin noaniq javob, yangi shart yoki 10 daqiqa davomida javob bo‘lmasa: buyurtma saqlanadi, suhbat egasiga topshiriladi. Noma'lum xizmat ham qo‘lda ko‘rib chiqiladi. Oddiy salom buyurtma emas.
+* Buyurtma > mavzu, til, miqdor, narx, talablarni to‘ldiring > Saqlash. Mijozning amaldagi narx va talabga haqiqiy roziligini tekshirib, matnini qayd eting. Keyin AI’ga ishlashga ruxsat berish. Bu tugma avtomatik tasdiq o‘rnini bosmaydi. Eski V7 buyurtmalari avtomatik ishga tushmaydi.
+* AI Studio > navbat, ishlanmoqda, tekshirishga tayyor, xato, to‘xtatildi. Tokenlar hisoblanadi. GPT-6.2 Sol uchun taxminiy USD narx (2/10 dollar million token) ko‘rsatiladi. Boshqa model uchun tokenlar ko‘rsatiladi. Narx API provayder hisobidan farq qilishi mumkin. Tarmoq xatosida sarf hisoblanmay qolishi mumkin.
+* Tayyor faylni o‘zimga Telegram orqali yuborish > faylni tekshiring > Tekshirdim — buyurtma tayyor. Mijozga avtomatik yuborilmaydi. O‘zingiz yuborasiz. Fayllar DB_PATH yonidagi studio_files/ ichida saqlanadi; volume kerak.
+* AI ishini to‘xtatish: navbat bekor bo‘ladi. API so‘rovi allaqachon jo‘natilgan bo‘lsa xarajat qaytmaydi; natija ishlatilmaydi. Server qayta ishga tushsa running vazifa failed bo‘ladi; avtomatik qayta sarflamaydi. Buyurtma o‘zgarsa, yangi rozilik kerak.
+* Har bir ish uchun bitta API so‘rovi, bir vaqtda bitta faol worker, maksimal 36 000 output token. 60 betgacha, 40 slaydgacha. Model noto‘liq javob bersa xato holati, avtomatik qayta urinish yo‘q. Qo‘lda boshlangan ish ham shu chegaralarda. Bitta Railway instance ishlating.
+
+QAMROV VA CHEGARALAR
+* Referat, kurs ishi, diplom, maqola, tezis, metodik material, dars ishlanmasi va boshqa matnli xizmatlar — DOCX qoralama (TNR 14, 1.5 interval). Bet bo‘yicha bo‘limlar tekshiriladi, real fizik bet soni Word'da tekshirilishi kerak. Kurs/diplom uchun ilmiy manbalarni egasi tekshiradi. Krossvord uchun matnli savol-javob loyihasi; tayyor grafik panjara yo‘q.
+* Prezentatsiya — PPTX, aniq slayd soni, rangli matnli dizayn. Rasmlar avtomatik yaratilmaydi.
+* Excel — XLSX, ma’lumot jadvali. Formulalar bajarilmaydi; formulaga o‘xshash matn xavfsizlik uchun matn sifatida saqlanadi.
+* Dastur/kod — TXT qoralama. Kod avtomatik bajarilmaydi. Maxsus fayl formatlari, PDF konversiya, MathType, internetdan manba qidirish, rasm yaratish, murakkab hisob-kitob, real skrinshot va yuborilgan faylni tahlil qilish bu versiyada avtomatik emas. Bu talablarni qo‘lda tekshiring. AI har bir freelancerlik xizmatini to‘liq tayyorlay oladi degani emas.
+* Biriktirma aniqlansa, qo‘lda nazorat. Biriktirmani tekshirib, kerakli matnli talablarni izohga kiriting; shundan keyin haqiqiy rozilikni qayd eting. API'ga faqat buyurtmaning mavzu, talab, til, miqdor kabi maydonlari yuboriladi; maxfiy ma’lumot kiritmang.
+* Telegram Business botga uzatilmagan xabarlarni aniqlay olmaydi; rasmdagi reaksiya (Telegram message reaction update) bu versiyada rozilik sifatida ushlanmaydi. 👍 alohida matn xabari sifatida yuborilsa ishlaydi.
+* O‘quv ishlarini akademik halollik qoidalariga mos, tahrir va o‘rganish uchun qoralama sifatida ishlating.
+
+SINOV
+71 offline unit test, Word/PPTX/XLSX/TXT yaratish va JS/Python sintaksisi tekshirildi. Railway, Telegram va real OpenAI hisobida jonli sinov qilinmagan. Haqiqiy kalitni yubormang. API sarfi uchun OpenAI loyiha limitlari va ogohlantirishlarini sozlang.

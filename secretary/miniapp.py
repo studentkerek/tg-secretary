@@ -8,13 +8,14 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 import httpx, uvicorn
 from .config import settings
-from . import db, handlers, llm, customer_inbox as inbox
+from . import db, handlers, llm, customer_inbox as inbox, ai_studio as studio
 from .__main__ import main as bot_main
 
 log = logging.getLogger('student_kerek')
 ROOT = Path(settings.db_path).parent
 STORE = ROOT / 'student_kerek.db'
 HTML = Path(__file__).with_name('miniapp.html')
+STUDIO_ROOT = ROOT / 'studio_files'
 RATES = [('referat','Referat','bet',1000),('referat_special','Matematika / qoraqalpoq tili referati','bet',1200),('kurs','Kurs ishi','bet',3500),('maqola','Maqola','bet',10000),('tezis','Tezis','bet',7000),('crossword','Krossvord','savol',1000),('ppt','Prezentatsiya','slayd',1000),('ppt_complex','Murakkab dizaynli prezentatsiya','slayd',1500),('ppt_special','Matematika / qoraqalpoq tili prezentatsiyasi','slayd',1200),('metod','Metod','dona',20000),('lesson','Dars ishlanmasi','dona',25000),('guide','Metodik qo‘llanma','dona',250000),('retrain','Qayta tayyorlash','dona',45000)]
 STATUSES = {'negotiating','new','work','ready','done','cancelled'}
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -38,6 +39,7 @@ def init():
         c.execute('CREATE TABLE IF NOT EXISTS unknown_rate_events(message_id INTEGER PRIMARY KEY)')
         flow.migrate(c)
         inbox.migrate(c)
+        studio.migrate(c)
 
 def rows(sql,args=(),path=STORE):
     with connect(path) as c: return [dict(r) for r in c.execute(sql,args)]
@@ -85,7 +87,7 @@ async def health(): return {'ok':True}
 @app.get('/api/state',dependencies=[Depends(auth)])
 async def state():
     with connect() as c: price_settings=flow.policy(c)
-    return {'orders':rows('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),'rates':rates(),'customers':rows("SELECT * FROM customer_inbox ORDER BY last_seen DESC LIMIT 1000"),'rate_requests':rows('SELECT id,name,sample FROM rate_requests WHERE resolved=0 ORDER BY id DESC LIMIT 100'), 'settings':{'paused':await db.get_state_bool('paused'),'approval':await db.get_state_bool('approval_mode'),'delay':int(await db.get_state('delay_override') or settings.auto_reply_delay_seconds),'away':int(await db.get_state('away_delay_override') or settings.away_reply_delay_seconds),'auto_orders':meta('auto_orders')!='off', 'suggest_services':meta('suggest_services')!='off','customer_inbox':meta('customer_inbox')!='off','customer_alerts':meta('customer_alerts')!='off','folder_sync':meta('folder_sync')=='on','folder_name':meta('folder_name') or 'Mijozlar','folder_configured':bool(os.environ.get('TG_FOLDER_API_ID') and os.environ.get('TG_FOLDER_API_HASH') and os.environ.get('TG_FOLDER_SESSION')), 'folder_health':meta('folder_health') or '', **price_settings}}
+    return {'orders':rows('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),'studio_jobs':rows('SELECT id,order_id,state,model,format,input_tokens,output_tokens,error,review,created,updated FROM studio_jobs ORDER BY id DESC LIMIT 1000'),'rates':rates(),'customers':rows("SELECT * FROM customer_inbox ORDER BY last_seen DESC LIMIT 1000"),'rate_requests':rows('SELECT id,name,sample FROM rate_requests WHERE resolved=0 ORDER BY id DESC LIMIT 100'), 'settings':{'studio_configured':studio.configured(),'studio_model':studio.model_name(),'studio_auto':meta('studio_auto')=='on','studio_require_paid':meta('studio_require_paid')=='on','paused':await db.get_state_bool('paused'),'approval':await db.get_state_bool('approval_mode'),'delay':int(await db.get_state('delay_override') or settings.auto_reply_delay_seconds),'away':int(await db.get_state('away_delay_override') or settings.away_reply_delay_seconds),'auto_orders':meta('auto_orders')!='off', 'suggest_services':meta('suggest_services')!='off','customer_inbox':meta('customer_inbox')!='off','customer_alerts':meta('customer_alerts')!='off','folder_sync':meta('folder_sync')=='on','folder_name':meta('folder_name') or 'Mijozlar','folder_configured':bool(os.environ.get('TG_FOLDER_API_ID') and os.environ.get('TG_FOLDER_API_HASH') and os.environ.get('TG_FOLDER_SESSION')), 'folder_health':meta('folder_health') or '', **price_settings}}
 
 class CustomerChange(BaseModel):
     status:str=Field(pattern=r'^(new|seen|excluded)$')
@@ -129,6 +131,7 @@ async def dismiss_request(rid:int):
 
 class Change(BaseModel):
     status:str|None=None
+    quantity:int|None=Field(default=None,ge=1,le=10000)
     paid:bool|None=None
     notes:str|None=Field(default=None,max_length=2000)
     total:int|None=Field(default=None,ge=0,le=1000000000)
@@ -142,14 +145,17 @@ async def order_change(oid:int, data:Change):
     with connect() as c:
         old=c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone()
         changes=data.model_dump(exclude_none=True)
-        if old['status']=='negotiating' and changes.get('total',old['total'])!=old['total']:
+        if old['status']=='negotiating' and not old['studio_hold'] and changes.get('total',old['total'])!=old['total']:
             raise HTTPException(422,'Kelishilayotgan narxni tarif orqali qayta yuboring yoki buyurtmani qo‘lda tasdiqlang')
-        if changes.get('status')=='work' and not old['quantity']:
+        if changes.get('status')=='work' and not changes.get('quantity',old['quantity']):
             raise HTTPException(422,'Avval miqdorni aniqlang')
-        if changes.get('paid') and old['status']=='negotiating':
+        if changes.get('paid') and changes.get('status',old['status'])=='negotiating':
             raise HTTPException(422,'Avval buyurtmani tasdiqlang')
         for key,value in changes.items():
             c.execute(f'UPDATE orders SET {key}=? WHERE id=?',(value,oid))
+        updated=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
+        if studio.fingerprint(dict(old))!=studio.fingerprint(updated) or updated['status']=='cancelled':
+            studio.hold(c,updated,'Egasi talablarni o‘zgartirdi yoki buyurtmani bekor qildi')
     return {'ok':True}
 
 class Manual(BaseModel):
@@ -172,6 +178,8 @@ class Config(BaseModel):
     approval:bool|None=None
     delay:int|None=Field(default=None,ge=0,le=3600)
     away:int|None=Field(default=None,ge=0,le=3600)
+    studio_auto:bool|None=None
+    studio_require_paid:bool|None=None
     auto_orders:bool|None=None
     suggest_services:bool|None=None
     smart_pricing:bool|None=None
@@ -189,12 +197,52 @@ class Config(BaseModel):
 @app.patch('/api/settings',dependencies=[Depends(auth)])
 async def update_settings(data:Config):
     for key,val in data.model_dump(exclude_none=True).items():
-        if key in ('auto_orders','smart_pricing','suggest_services','customer_inbox','customer_alerts','folder_sync'): setmeta(key,'on' if val else 'off')
+        if key in ('studio_auto','studio_require_paid','auto_orders','smart_pricing','suggest_services','customer_inbox','customer_alerts','folder_sync'): setmeta(key,'on' if val else 'off')
         elif key.startswith('extra_') or key=='folder_name':
             setmeta(key,val)
             if key=='folder_name': write("UPDATE customer_inbox SET folder_state='pending' WHERE status='new'")
         elif key in ('paused','approval'): await db.set_state_bool('approval_mode' if key=='approval' else key,val)
         else: await db.set_state({'delay':'delay_override','away':'away_delay_override'}[key],str(val))
+    return {'ok':True}
+
+class StudioAction(BaseModel):
+    action:str=Field(pattern=r'^(consent|start|release|cancel|reviewed|send_owner)$')
+    evidence:str=Field(default='',max_length=500)
+    attachment_reviewed:bool=False
+
+@app.post('/api/studio/{oid}',dependencies=[Depends(auth)])
+async def studio_action(oid:int,data:StudioAction):
+    if data.action=='send_owner':
+        jobs=rows("SELECT j.* FROM studio_jobs j JOIN orders o ON o.id=j.order_id WHERE j.order_id=? AND j.state='ready' AND o.status IN ('work','ready','done') AND o.studio_hold=0 ORDER BY j.id DESC LIMIT 1",(oid,))
+        if not jobs: raise HTTPException(409,'Tayyor fayl yo‘q')
+        job=jobs[0]; path=STUDIO_ROOT/Path(job['file']).name
+        if not path.is_file(): raise HTTPException(404,'Fayl serverda yo‘q')
+        async with httpx.AsyncClient(timeout=60) as client:
+            with path.open('rb') as f:
+                res=await client.post(f'https://api.telegram.org/bot{settings.tg_bot_token}/sendDocument',data={'chat_id':settings.owner_user_id,'caption':f'AI qoralama #{oid} — tekshirish uchun'},files={'document':(path.name,f)})
+        if not res.is_success or not res.json().get('ok'): raise HTTPException(502,'Telegram fayl yubormadi; botga /start yuboring')
+        return {'ok':True}
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE'); row=c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone()
+        if not row: raise HTTPException(404)
+        o=dict(row)
+        if data.action=='consent':
+            if o['status'] in ('cancelled','done','ready'): raise HTTPException(409,'Yakunlangan buyurtma')
+            if not data.evidence.strip(): raise HTTPException(422,'Mijozning haqiqiy roziligini yozing')
+            if not o['quantity'] or not o['total'] or not o['language'] or o['topic']=='Mavzu aniqlashtirilmoqda': raise HTTPException(422,'Avval mavzu, til, narx va miqdorni saqlang')
+            if o.get('studio_attachment') and not data.attachment_reviewed: raise HTTPException(422,'Avval biriktirmani tekshiring')
+            studio.release(c,o)
+            c.execute("UPDATE orders SET studio_consent=?,studio_hash=?,studio_attachment=0,evidence=?,status=CASE WHEN status='negotiating' THEN 'new' ELSE status END WHERE id=?",('owner:'+str(int(time.time())),studio.fingerprint(o),data.evidence.strip(),oid))
+        elif data.action=='start':
+            if not studio.configured(): raise HTTPException(409,'OPENAI_API_KEY Railway’da sozlanmagan')
+            try: studio.enqueue(c,o,studio.model_name(),meta('studio_require_paid')=='on')
+            except ValueError as e: raise HTTPException(409,str(e))
+        elif data.action=='release': studio.release(c,o)
+        elif data.action=='cancel':
+            studio.hold(c,o,'AI vazifasi egasi tomonidan to‘xtatildi')
+        elif data.action=='reviewed':
+            if not c.execute("SELECT 1 FROM studio_jobs WHERE order_id=? AND state='ready'",(oid,)).fetchone() or o.get('studio_hold'): raise HTTPException(409,'Tekshirish uchun tayyor fayl yo‘q')
+            c.execute("UPDATE orders SET status='ready' WHERE id=?",(oid,))
     return {'ok':True}
 
 # The price and the consent decision are produced by code, not by a second AI.
@@ -274,6 +322,18 @@ async def process_event(event):
     p=profile[0] if profile else {}; name=' '.join(filter(None,[p.get('tg_first_name'),p.get('tg_last_name')])) or p.get('tg_username') or str(chat)
     if p.get('tg_username'): name+=' (@'+p['tg_username']+')'
     current=rows("SELECT * FROM orders WHERE conn_id=? AND chat_id=? AND status IN ('negotiating','new') ORDER BY id DESC LIMIT 1",(cid,str(chat)))
+    if rows('SELECT 1 FROM studio_holds WHERE conn_id=? AND chat_id=?',(cid,str(chat))):
+        write('INSERT OR IGNORE INTO order_events VALUES(?,?)',(event['id'],int(time.time()))); return
+    # Any new non-payment input after execution was queued requires human review.
+    active_jobs=rows("SELECT o.* FROM orders o JOIN studio_jobs j ON o.id=j.order_id WHERE o.conn_id=? AND o.chat_id=? AND o.status='work' AND j.state IN ('queued','running','ready') ORDER BY j.id DESC LIMIT 1",(cid,str(chat)))
+    if active_jobs and event['role']=='user' and not llm._pay_customer_claim(event['content']):
+        with connect() as c:
+            studio.hold(c,active_jobs[0],'AI ishidan keyin yangi xabar keldi; egasi tekshiradi',event['content'].startswith('[')); c.execute('INSERT OR IGNORE INTO order_events VALUES(?,?)',(event['id'],int(time.time())))
+        return
+    if current and event['role']=='user' and event['content'].startswith('['):
+        with connect() as c:
+            studio.hold(c,current[0],'Biriktirma egasi tomonidan tekshirilishi kerak',True); c.execute('INSERT OR IGNORE INTO order_events VALUES(?,?)',(event['id'],int(time.time())))
+        return
     fields={}
     if event['role']=='user':
         fields=flow.custom_details(event['content'],rates(),flow.details(event['content']))
@@ -289,12 +349,26 @@ async def process_event(event):
                 with connect() as c:
                     c.execute('INSERT OR IGNORE INTO rate_requests(name,sample,created) VALUES(?,?,?)',(flow.norm(unknown),event['content'][:350],int(time.time())))
                     c.execute('INSERT OR IGNORE INTO unknown_rate_events VALUES(?)',(event['id'],))
+                    oid=c.execute("INSERT INTO orders(conn_id,chat_id,source_id,customer,service,topic,quantity,unit,unit_price,total,language,deadline,notes,evidence,status,paid,created,notified) VALUES(?,?,?,?,?,?,?,'dona',0,0,?,?,?,'','negotiating',0,?,0)",(cid,str(chat),event['id'],name,unknown,fields.get('topic') or 'Mavzu aniqlashtirilmoqda',fields.get('quantity') or 0,fields.get('language') or '',fields.get('deadline') or '',event['content'][:2000],int(time.time()))).lastrowid
+                    studio.hold(c,dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone()),'Noma’lum xizmat; narx va rozilikni egasi aniqlaydi')
                     c.execute('INSERT OR IGNORE INTO order_events VALUES(?,?)',(event['id'],int(time.time())))
                 return
 
     if not order_enabled: return
     with connect() as c:
         oid=flow.process(c,event,fields,name)
+        if oid and event['role']=='user':
+            q=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
+            if q['status']=='negotiating' and q.get('rate_code') and q['quantity'] and not q.get('quote_id') and q.get('quote_text'):
+                c.execute('UPDATE orders SET quote_text=? WHERE id=?',(flow.quote(q,q['customer_lang'] or flow.language(event['content'])),oid))
+        studio.observe(c,event,current[0] if current else None,oid)
+        if oid and event['role']=='user':
+            o=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
+            if o.get('studio_consent')==f"customer:{event['id']}" and not o.get('studio_hold') and studio.eligible(o):
+                studio.hold(c,o,studio.eligible(o))
+            elif o.get('studio_consent')==f"customer:{event['id']}" and meta('studio_auto')=='on' and studio.configured():
+                try: studio.enqueue(c,o,studio.model_name(),meta('studio_require_paid')=='on')
+                except ValueError: pass
     if oid: log.info('Order event processed: order=%s message=%s',oid,event['id'])
 
 EVENT_SELECT='SELECT m.id,m.conn_id,m.chat_id,m.role,m.content,m.deleted_at,m.tg_message_id,c.is_enabled,c.can_reply,o.relationship,o.paused FROM messages m LEFT JOIN connections c ON c.conn_id=m.conn_id LEFT JOIN contact_overrides o ON o.conn_id=m.conn_id AND o.chat_id=m.chat_id'
@@ -308,6 +382,7 @@ def baseline():
 
 async def order_reply(conn_id,chat_id,text):
     """Run before chat generation, while existing owner/approval guards still apply."""
+    if rows('SELECT 1 FROM studio_holds WHERE conn_id=? AND chat_id=?',(conn_id,str(chat_id))): return ""
     if llm._pay_customer_claim(text): return llm._pay_pending_reply(text)
     if meta('auto_orders')=='off' or rows("SELECT 1 FROM customer_inbox WHERE chat_id=? AND status='excluded'",(str(chat_id),)): return None
     async with FLOW_LOCK:
@@ -315,6 +390,13 @@ async def order_reply(conn_id,chat_id,text):
         # Process any unsent event in this chat first; worker replays safely after restart.
         events=rows(EVENT_SELECT+' WHERE m.id>? AND m.conn_id=? AND m.chat_id=? ORDER BY m.id',(cursor,conn_id,chat_id),settings.db_path)
         for e in events: await process_event(e)
+        if rows('SELECT 1 FROM studio_holds WHERE conn_id=? AND chat_id=?',(conn_id,str(chat_id))): return ""
+        active=rows("SELECT o.* FROM orders o JOIN studio_jobs j ON o.id=j.order_id WHERE o.conn_id=? AND o.chat_id=? AND o.status='work' AND j.state IN ('queued','running','ready') ORDER BY j.id DESC LIMIT 1",(conn_id,str(chat_id)))
+        if active:
+            last=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',(conn_id,chat_id),settings.db_path)
+            o=active[0]
+            if last and last[0]['role']=='user' and o['studio_consent']==f"customer:{last[0]['id']}" and last[0]['content']==text: return flow.LABELS[o['customer_lang'] or flow.language(text)][2]
+            return ""
         current=rows("SELECT * FROM orders WHERE conn_id=? AND chat_id=? AND status IN ('negotiating','new') ORDER BY id DESC LIMIT 1",(conn_id,str(chat_id)))
         last=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',(conn_id,chat_id),settings.db_path)
         if not last or last[0]['role']!='user' or last[0]['content']!=text: return None
@@ -329,6 +411,8 @@ async def order_reply(conn_id,chat_id,text):
                 ack+=' '+{'uz':'Mavzu va qo‘shimcha talablarni yuboring.','qq':'Temasın hám qosımsha talaplarıńızdı jiberiń.','qqc':'Темасын ҳәм қосымша талапларыңызды жибериң.','uzc':'Мавзу ва қўшимча талабларни юборинг.','ru':'Пришлите тему и дополнительные требования.'}[lang]
             return ack
         if o['status']=='negotiating' and o['quote_text'] and not o['quote_id'] and (flow.requirement_changes(text) or not flow.re.search(flow.REFUSAL,flow.norm(text))):
+            if o['topic']=='Mavzu aniqlashtirilmoqda' or not o['language']:
+                return {'uz':'Mavzuni (Mavzu: ...) va ish qaysi tilda bo‘lishini yozing, iltimos.','qq':'Temasın (Tema: ...) hám jumıs qaysı tilde bolıwın jazıń.','qqc':'Темасын (Тема: ...) ҳәм жумыс қайсы тилде болыўын жазың.','uzc':'Мавзуни (Мавзу: ...) ва иш қайси тилда бўлишини ёзинг.','ru':'Укажите тему (Тема: ...) и язык работы.'}[lang]
             return o['quote_text']
     return None
 
@@ -345,8 +429,8 @@ async def notify():
                         response=await client.post(f'https://api.telegram.org/bot{settings.tg_bot_token}/sendMessage',json=payload)
                 if response.is_success and response.json().get('ok'): write('UPDATE customer_inbox SET notified=1 WHERE chat_id=?',(lead['chat_id'],))
             except Exception: log.warning('Customer alert failed; retry later')
-    for o in rows("SELECT * FROM orders WHERE notified=0 AND status='new' ORDER BY id LIMIT 10"):
-        text=f"Yangi qoralama #{o['id']:04d}\n{o['customer']}\n{o['service']} — {o['quantity']} {o['unit']}\nMavzu: {o['topic']}\nMuddat (so‘ralgan): {o['deadline'] or 'aniqlanmagan'}\nNarx: {o['total']:,} so‘m\nHolat: egasi tasdiqlashi kerak"
+    for o in rows("SELECT * FROM orders WHERE notified=0 AND (status='new' OR studio_hold=1 OR (status='work' AND studio_consent IS NOT NULL)) ORDER BY id LIMIT 10"):
+        text=f"Yangi qoralama #{o['id']:04d}\n{o['customer']}\n{o['service']} — {o['quantity']} {o['unit']}\nMavzu: {o['topic']}\nMuddat (so‘ralgan): {o['deadline'] or 'aniqlanmagan'}\nNarx: {o['total']:,} so‘m\nHolat: {o.get('studio_reason') or o['status']}"
         try:
             async with httpx.AsyncClient(timeout=15) as c:
                 response=await c.post(f'https://api.telegram.org/bot{settings.tg_bot_token}/sendMessage',json={'chat_id':settings.owner_user_id,'text':text})
@@ -363,6 +447,10 @@ async def worker():
                 for e in events:
                     await process_event(e)
                     setmeta('order_v5_cursor',e['id'])
+            if len(events)<30:
+                with connect() as c:
+                    for r in c.execute("SELECT * FROM orders WHERE status='negotiating' AND quote_id IS NOT NULL AND COALESCE(studio_hold,0)=0 AND updated<?",(int(time.time())-600,)).fetchall():
+                        studio.hold(c,dict(r),'10 daqiqada mijoz roziligi kelmadi')
             await notify()
         except asyncio.CancelledError: raise
         except Exception as e: log.warning('Order worker retry: %s',type(e).__name__)
@@ -377,12 +465,13 @@ async def run():
     bot=asyncio.create_task(bot_main()); web=asyncio.create_task(server.serve()); scan=asyncio.create_task(worker())
     from .folder_sync import worker as folder_worker
     folder=asyncio.create_task(folder_worker(meta,rows,write,setmeta,settings.owner_user_id))
+    ai=asyncio.create_task(studio.worker(connect,meta,STUDIO_ROOT,lambda: db.get_state_bool('paused')))
     try:
         done,_=await asyncio.wait([bot,web],return_when=asyncio.FIRST_COMPLETED)
         for t in done: t.result()
     finally:
-        server.should_exit=True; scan.cancel(); folder.cancel()
-        await asyncio.gather(scan,folder,return_exceptions=True)
+        server.should_exit=True; scan.cancel(); folder.cancel(); ai.cancel()
+        await asyncio.gather(scan,folder,ai,return_exceptions=True)
         if not bot.done(): bot.cancel()
         await asyncio.gather(bot,web,return_exceptions=True)
 

@@ -523,6 +523,9 @@ async def _handle_inbound_text(
     if order_reply_hook is not None and relationship not in ("family", "partner", "close", "innercircle", "friend", "bff", "gf", "work", "close_friend"):
         try:
             order_answer = await order_reply_hook(conn_id, chat_id, text_content)
+            if order_answer == "":
+                # Explicit owner handoff, not a model failure.
+                return
         except Exception:
             log.exception("Order processing failed; no automatic reply sent")
             return
