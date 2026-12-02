@@ -12,11 +12,22 @@ NEG=r"\b(?:yo'q|joq|жоқ|жок|йўқ|нет|не\s+(?:надо|начина�
 REFUSAL=r"\b(?:yo'q|joq|жоқ|жок|йўқ|нет|не\s+(?:надо|начинайте|делайте)|bekor|бийкар|отмен\w*|qimmat|qımbat|қымбат|кымбат|дорого|arzon|arzan|арзан|скидк\w*|chegirma|подожд\w*)\b"
 YES=r"^(?:(?:bo'ldi|boldi|bo'pti|boldı|болди|болды|бўлди|болды)\s*[,!.]?\s*(?:ishlay\s*bering|ishlayvering|isley\s+beri[nń]|ислей\s+бери[нң]|ишлай\s*беринг)|ha|xa|xo'p|hop|ho'p|xop|mayli|roziman|awa|áwa|aua|axa|aha|maqul|maqúl|аўа|ауа|ава|аха|мақул|ҳа|ха|хоп|майли|да|хорошо|согласен|согласна|ok|okay|ок|👍|👌|✅|ishlay\s*bering|ishlayvering|boshlayvering|isley\s+beri[nń]|ислей\s+бери[нң]|начинайте|делайте)(?=$|[\s,.!;:👍👌✅])"
 
+def exact_yes(text):
+    # Strict, whole-message assent: optional affirmation + explicit start command.
+    # Do not allow a question, condition, price negotiation or unrelated text to start a paid job.
+    if '?' in text: return False
+    v=norm(text).strip(' .,!;:')
+    v=re.sub(r'[,!.;:]+',' ',v); v=' '.join(v.split())
+    lead=r"(?:ha|xa|xo'p|hop|ho'p|xop|mayli|roziman|awa|áwa|aua|axa|aha|maqul|maqúl|аўа|ауа|ава|аха|мақул|ҳа|ха|хоп|майли|да|хорошо|согласен|согласна|ok|okay|ок|bo'ldi|boldi|boldı|boldu|болди|болды|бўлди|бўлды|bo'pti)"
+    command=r"(?:ishlay\s*ber(?:ing|in)|ishlayver(?:ing|in)|boshlayver(?:ing|in)|boshlang|isley\s*beri[nń]|isley\s*bereberi[nń]|исле[йи]\s*бери[нң]|ислейвери[нң]|ишлай\s*берин[г]?|ишлайверин[г]?|бошлайверин[г]?|начинайте|делайте|приступайте)"
+    emoji=r'[👍👌✅]'
+    return bool(re.fullmatch(r'(?:(?:'+lead+r')(?:\s+'+command+r')?|'+command+r')(?:\s*'+emoji+r')?|'+emoji,v))
+
 def affirmative(s):
     v=norm(s).strip(' .,!;:')
     if '?' in v or re.search(NEG,v) or re.search(r'\b(?:narx|baha|баҳа|баха|цена|стоимость|qancha|qansha|қанша|канша|сколько)\b',v) or re.search(r'\d[\d ,.]*(?:so\'m|sum|сум|сўм|ming|miń|мын|мың|руб)',v): return False
     if re.search(r'\b(?:emas|emes|емес|не\s+соглас\w*|не\s+могу|ойлан\w*|o.ylab|oylap|подумаю)\b',v): return False
-    return bool(re.match(YES,v))
+    return exact_yes(s) or bool(re.match(YES,v))
 
 def language(s):
     v=norm(s)
@@ -45,14 +56,49 @@ def details(text):
     fields={}
     if code: fields['service']=code
     if qty: fields['quantity']=qty
-    for key,pattern in [('topic',r'(?:mavzu|tema|тема|мавзу|темасы|тематика)\s*[:=]\s*([^\n]+)'),('notes',r'(?:talablar|талаплар|требования|izoh)\s*[:=]\s*([^\n]+)')]:
-        m=re.search(pattern,text,re.I)
-        if m: fields[key]=m.group(1).strip()[:500 if key=='topic' else 1200]
+    topic_match=re.search(r'(?:^|[\n.!?]\s*|(?<=\s))(?:(?:mavzu(?:si)?|tema(?:s[ıi])?|тема(?:сы|сын)?|мавзу(?:си)?|тематика))\s*(?:[:=–—-]\s*|\s+)([^\n]+)',text,re.I)
+    if topic_match:
+        candidate=clean_topic(topic_match.group(1))
+        if candidate: fields['topic']=candidate
+    m=re.search(r'(?:talablar|талаплар|требования|izoh)\s*[:=]\s*([^\n]+)',text,re.I)
+    if m: fields['notes']=m.group(1).strip()[:1200]
     m=re.search(r'\b(?:ertaga|erteńge|erteń|erten|ertenge|bugun|búgin|бүгин|бугин|бугун|ертен|ертең|эртага|завтра|сегодня|послезавтра|\d{1,2}(?:[-–]\d{1,2})?\s*(?:kun|kún|күн|кун|дн[яей]+))\b[^\n.!?]*',text,re.I)
     if m: fields['deadline']=m.group(0).strip()[:150]
-    m=re.search(r'(?:o.zbekcha|uzbekcha|qaraqalpaqsha|qoraqalpoqcha|qaraqalpaq tilinde|qaraqalpaq\s+tilinde|qoraqalpoq\s+tilida|o.zbek\s+tilida|rus\s+tilida|ruscha|русском|русский|қарақалпақша|каракалпакша|ўзбекча|узбекча|латын|latin|кирилл)',v)
-    if m: fields['language']=m.group(0)[:100]
+    lang_match=WORK_LANGUAGE.search(text)
+    if lang_match: fields['language']=lang_match.group(0).strip()[:100]
     return fields
+
+# Customer wording is deliberately accepted in Latin, Cyrillic and common unaccented spellings.
+WORK_LANGUAGE=re.compile(r"(?<!\w)(?:(?:qaraqalpaq|qoraqalpoq|karakalpak|қарақалпақ|каракалпак|қорақалпоқ|коракалпок)(?:sha|cha|ша|ча|ский|ском|\s+(?:tilinde|tilida|tilde|tilin(?:de|da)|тилинде|тилида|тилде|язык[еа]?))|(?:o[‘’'ʻʼ`]?zbek|uzbek|ўзбек|узбек)(?:cha|ша|ча|ский|ском|\s+(?:tilida|tilinde|тилида|тилинде))|ruscha|rus\s+tilida|rus\s+tilinde|русча|русском|русский|рус\s+тилинде|рус\s+тилида|english|inglizcha|ingliz\s+tilida|английском|английский|инглиз\s+тилида|латын|lotin|latin|кирилл(?:ица)?)(?!\w)",re.I)
+
+def clean_topic(value):
+    # Never include the separate language declaration in the saved topic.
+    lang_match=WORK_LANGUAGE.search(value)
+    if lang_match:
+        before=value[:lang_match.start()].strip(' \t\n:;,.!?–—-')
+        after=value[lang_match.end():].strip(' \t\n:;,.!?–—-')
+        value=before or after
+    else: value=value.strip()
+    value=re.split(r'[.!?]\s*(?=(?:talablar|талаплар|требования|izoh|ertaga|erteń|завтра|ертең|ертен)\b)',value,maxsplit=1,flags=re.I)[0]
+    value=re.sub(r'(?:\s+)(?:tili|til|тил|язык)\s*[:=]\s*$','',value,flags=re.I).strip(' \t\n:;,.!?–—-')
+    if not value or len(value)>500 or re.search(r'\b(?:qaysi|qaysı|қайсы|кандай|қандай|какой|какая)\b',norm(value)): return ''
+    return value
+
+def contextual_details(text, fields, active):
+    """Use a free-form answer as a topic only in an active, incomplete request."""
+    result=dict(fields or {})
+    if not active or active.get('status')!='negotiating': return result
+    if not result.get('language') and not active.get('language') and re.fullmatch(r'(?:(?:qaraqalpaq|qoraqalpoq|karakalpak|қарақалпақ|каракалпак|қорақалпоқ|коракалпок|uzbek|o[‘’\'ʻʼ`]?zbek|ўзбек|узбек|rus|рус|russian|english|инглиз|ingliz))',norm(text).strip(' .,!;:')):
+        result['language']=text.strip(' .,!;:')[:100]
+        return result
+    if result.get('topic') or active.get('topic') not in ('',None,'Mavzu aniqlashtirilmoqda'): return result
+    if not active.get('quantity') or result.get('service') or result.get('quantity') or result.get('deadline') or result.get('notes') or result.get('payment_claim'): return result
+    v=norm(text)
+    if affirmative(text) or requirement_changes(text) or text.startswith('[') or '?' in text or re.search(NEG,v): return result
+    candidate=clean_topic(text)
+    if not candidate or not re.search(r'[^\W\d_]',candidate) or re.search(r"\b(?:salom|assalom|ассалом|салом|привет|rahmat|рахмат|спасибо|narx|baha|баҳа|баха|цена|qancha|qansha|қанша|канша|сколько|kerak|kerek|керек|керак|ishlay|isley|ислей|ишлай|tayyor|таяр|готов|xato|хато|қәте|кате|исправ|тўғрила|туўырла|ha|awa|аўа|ауа|да|ok|mayli|майли|болды|boldi|boldı)\b",norm(candidate)): return result
+    if len(candidate)>2 and len(candidate.split())<=30: result['topic']=candidate
+    return result
 
 LABELS={
 'uz':('Jami','Ishlayveraymi? Ha yoki 👍 yuboring.','Buyurtma qoralamaga saqlandi. Egasi tekshiradi.','so‘m','bet','slayd','savol','dona'),
@@ -202,7 +248,7 @@ def process(c,event,fields,customer):
     active_filter=" AND COALESCE(studio_legacy,0)=0 AND COALESCE(studio_closed,0)=0 AND COALESCE(studio_hold,0)=0" if 'studio_legacy' in cols else ''
     current=c.execute("SELECT * FROM orders WHERE conn_id=? AND chat_id=? AND status IN ('negotiating','new')"+active_filter+" ORDER BY id DESC LIMIT 1",(cid,chat)).fetchone()
     o=dict(current) if current else None; oid=o['id'] if o else None
-    now=int(time.time()); f=fields or {}
+    now=int(time.time()); f=contextual_details(text,fields,o) if event['role']=='user' else (fields or {})
     if event['role']=='assistant':
         if o and o['status']=='negotiating' and o['quote_text'] and norm(text)==norm(o['quote_text']):
             c.execute('UPDATE orders SET quote_id=?,updated=? WHERE id=?',(mid,now,oid))
@@ -221,7 +267,7 @@ def process(c,event,fields,customer):
         if o and changes and not service: qty=quantity_for_unit(text,o['unit'])
         explicit=bool(service and (qty is None or (type(qty) is int and 1<=qty<=10000)))
         # Do not interpret payment, attachments, or rejection as consent.
-        if o and o['status']=='negotiating' and o['quote_id'] and mid>o['quote_id'] and affirmative(text) and not changed and not (f.get('payment_claim')) and not (service and service!=o['rate_code']) and not (qty and qty!=o['quantity']):
+        if o and o['status']=='negotiating' and o['quote_id'] and mid>o['quote_id'] and affirmative(text) and not changed and not (f.get('payment_claim')) and not (service and service!=o['rate_code']) and not (qty and qty!=o['quantity']) and not any(f.get(k) and norm(f[k])!=norm(o.get(k)) for k in ('topic','language')):
             c.execute("UPDATE orders SET status='new',confirmed_id=?,evidence=?,notified=0,updated=? WHERE id=? AND status='negotiating'",(mid,text[:500],now,oid))
             o['status']='new'
         elif explicit and (not o or (o['status']=='new' and (service!=o['rate_code'] or (qty and qty!=o['quantity']) or (f.get('topic') and o['topic']!='Mavzu aniqlashtirilmoqda' and f['topic']!=o['topic'])))) and not f.get('payment_claim') and not re.search(REFUSAL,norm(text)):
@@ -255,6 +301,9 @@ def process(c,event,fields,customer):
                 # Store requirement details even if price ceiling is reached.
                 notes=(o.get('notes') or '')
                 if text.strip() not in notes.split('\n'): f['notes']=(notes+'\n'+text.strip()).strip()[-2000:]
+            detail_changed=any(isinstance(f.get(k),str) and f[k].strip() and norm(f[k])!=norm(o.get(k)) for k in ('topic','language','notes'))
+            if o['status']=='negotiating' and detail_changed:
+                c.execute('UPDATE orders SET quote_id=NULL,quote_text=NULL WHERE id=?',(oid,))
             for key in ('topic','language','deadline','notes'):
                 val=f.get(key)
                 if isinstance(val,str) and val.strip(): c.execute(f'UPDATE orders SET {key}=?,updated=? WHERE id=? AND status IN (\'new\',\'negotiating\')',(val.strip()[:{'topic':500,'language':100,'deadline':150,'notes':2000}[key]],now,oid))

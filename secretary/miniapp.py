@@ -293,7 +293,10 @@ async def enrich(event, fields, active):
     if fields.get('payment_claim') or text.startswith('['): return fields
     if not fields.get('service') and flow.unknown_service(text) and (not active or active.get('status')!='negotiating'):
         fields['unknown_service']=flow.unknown_service(text); return fields
-    if flow.affirmative(text) and len(flow.norm(text).split())<=3: return fields
+    if studio.exact_yes(text): return fields
+    fields=flow.contextual_details(text,fields,active)
+    if active and fields.get('topic') and (fields.get('language') or active.get('language')) and not flow.requirement_changes(text): return fields
+    if active and fields.get('language') and not fields.get('topic') and active.get('topic') not in (None,'','Mavzu aniqlashtirilmoqda') and not flow.requirement_changes(text): return fields
     # The local rules recognize standard extras; semantic extraction can handle paraphrases.
     if fields.get('service') and fields.get('quantity') and len(text.split())<=6: return fields
     # First use a short recent customer-only context for split requests (no model required).
@@ -331,8 +334,8 @@ async def enrich(event, fields, active):
         for k,n in [('topic',500),('language',100),('deadline',150),('notes',1200)]:
             val=x.get(k)
             # only add literal text found in the customer transcript (no made-up fields)
-            if isinstance(val,str) and val.strip() and flow.norm(val) in flow.norm(' '.join(r['content'] for r in recent if r['role']=='user')):
-                fields.setdefault(k,val.strip()[:n])
+            if isinstance(val,str) and val.strip() and flow.norm(val) in flow.norm(text):
+                fields.setdefault(k,flow.clean_topic(val) if k=='topic' else val.strip()[:n])
     except Exception as e:
         log.warning('Order detail enrichment unavailable: %s',type(e).__name__)
     return fields
@@ -399,8 +402,16 @@ async def process_event(event):
             if o.get('studio_consent')==f"customer:{event['id']}" and not o.get('studio_hold') and studio.eligible(o):
                 studio.hold(c,o,studio.eligible(o))
             elif o.get('studio_consent')==f"customer:{event['id']}" and meta('studio_auto')=='on' and studio.configured():
-                try: studio.enqueue(c,o,studio.model_name(),meta('studio_require_paid')=='on')
-                except ValueError as e: c.execute('UPDATE orders SET studio_reason=?,notified=0 WHERE id=?',(str(e),oid))
+                try:
+                    studio.enqueue(c,o,studio.model_name(),meta('studio_require_paid')=='on')
+                    log.info('STUDIO_QUEUED order=%s',oid)
+                except ValueError as e:
+                    log.info('STUDIO_NOT_QUEUED order=%s reason=%s',oid,str(e))
+                    c.execute('UPDATE orders SET studio_reason=?,notified=0 WHERE id=?',(str(e),oid))
+            elif o.get('studio_consent')==f"customer:{event['id']}":
+                reason='AI Studio avtomatik rejimi o‘chirilgan' if meta('studio_auto')!='on' else 'OPENAI_API_KEY sozlanmagan'
+                log.info('STUDIO_NOT_QUEUED order=%s reason=%s',oid,reason)
+                c.execute('UPDATE orders SET studio_reason=?,notified=0 WHERE id=?',(reason,oid))
     if oid: log.info('Order event processed: order=%s message=%s',oid,event['id'])
 
 EVENT_SELECT='SELECT m.id,m.conn_id,m.chat_id,m.role,m.content,m.deleted_at,m.tg_message_id,c.is_enabled,c.can_reply,o.relationship,o.paused FROM messages m LEFT JOIN connections c ON c.conn_id=m.conn_id LEFT JOIN contact_overrides o ON o.conn_id=m.conn_id AND o.chat_id=m.chat_id'
@@ -412,6 +423,21 @@ def baseline():
         setmeta('order_v5_cursor',v)
     return int(v)
 
+def missing_order_question(o,lang):
+    phrases={
+        'uz':('Mavzusi qanday?','Ish qaysi tilda bo‘lsin?','Nechta bet yoki slayd kerak?','Mavzusi va ish qaysi tilda bo‘lishini yozing.'),
+        'qq':('Teması qanday?','Jumıs qaysı tilde bolsın?','Neshe bet yamasa slayd kerek?','Temasın hám jumıs qaysı tilde bolıwın jazıń.'),
+        'qqc':('Темасы қандай?','Жумыс қайсы тилде болсын?','Неше бет ямаса слайд керек?','Темасын ҳәм жумыс қайсы тилде болыўын жазың.'),
+        'uzc':('Мавзуси қандай?','Иш қайси тилда бўлсин?','Нечта бет ёки слайд керак?','Мавзуси ва иш қайси тилда бўлишини ёзинг.'),
+        'ru':('Какая тема?','На каком языке нужна работа?','Сколько страниц или слайдов нужно?','Укажите тему и язык работы.')}
+    t,l,q,b=phrases.get(lang,phrases['uz']); no_topic=not o.get('topic') or o['topic']=='Mavzu aniqlashtirilmoqda'; no_lang=not o.get('language')
+    out=[]
+    if not o.get('quantity'): out.append(q)
+    if no_topic and no_lang: out.append(b)
+    elif no_topic: out.append(t)
+    elif no_lang: out.append(l)
+    return ' '.join(out)
+
 async def order_reply(conn_id,chat_id,text):
     """Run before chat generation, while existing owner/approval guards still apply."""
     if llm._pay_customer_claim(text): return llm._pay_pending_reply(text)
@@ -422,7 +448,7 @@ async def order_reply(conn_id,chat_id,text):
         events=rows(EVENT_SELECT+' WHERE m.id>? AND m.conn_id=? AND m.chat_id=? ORDER BY m.id',(cursor,conn_id,chat_id),settings.db_path)
         for e in events: await process_event(e)
         if guard.is_revision(text) or guard.is_status_question(text) or text.startswith('['): return handlers.contact_owner_reply(text)
-        active=rows("SELECT o.* FROM orders o JOIN studio_jobs j ON o.id=j.order_id WHERE o.conn_id=? AND o.chat_id=? AND o.status='work' AND j.state IN ('queued','running','ready') ORDER BY j.id DESC LIMIT 1",(conn_id,str(chat_id)))
+        active=rows("SELECT o.* FROM orders o JOIN studio_jobs j ON o.id=j.order_id WHERE o.conn_id=? AND o.chat_id=? AND o.status IN ('work','ready') AND j.state IN ('queued','running','ready') ORDER BY j.id DESC LIMIT 1",(conn_id,str(chat_id)))
         if active:
             last=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',(conn_id,chat_id),settings.db_path)
             o=active[0]
@@ -441,10 +467,13 @@ async def order_reply(conn_id,chat_id,text):
             if o['topic']=='Mavzu aniqlashtirilmoqda':
                 ack+=' '+{'uz':'Mavzu va qo‘shimcha talablarni yuboring.','qq':'Temasın hám qosımsha talaplarıńızdı jiberiń.','qqc':'Темасын ҳәм қосымша талапларыңызды жибериң.','uzc':'Мавзу ва қўшимча талабларни юборинг.','ru':'Пришлите тему и дополнительные требования.'}[lang]
             return ack
-        if o.get('studio_reason')=='Rozilik noaniq; yangi tasdiq kerak' and not flow.requirement_changes(text) and not known.get('service') and not known.get('quantity') and not studio.exact_yes(text): return handlers.contact_owner_reply(text)
+        if o['status']=='negotiating' and not o.get('quantity') and not flow.re.search(flow.REFUSAL,flow.norm(text)): return missing_order_question(o,lang)
+        if o['status']=='negotiating' and studio.exact_yes(text) and o.get('quote_text'):
+            # If the preceding quote was not durably recorded, ask for fresh consent, never spend on guesswork.
+            return missing_order_question(o,lang) or o['quote_text']
         if o['status']=='negotiating' and o['quote_text'] and not o['quote_id'] and (flow.requirement_changes(text) or not flow.re.search(flow.REFUSAL,flow.norm(text))):
-            if o['topic']=='Mavzu aniqlashtirilmoqda' or not o['language']:
-                return {'uz':'Mavzuni (Mavzu: ...) va ish qaysi tilda bo‘lishini yozing, iltimos.','qq':'Temasın (Tema: ...) hám jumıs qaysı tilde bolıwın jazıń.','qqc':'Темасын (Тема: ...) ҳәм жумыс қайсы тилде болыўын жазың.','uzc':'Мавзуни (Мавзу: ...) ва иш қайси тилда бўлишини ёзинг.','ru':'Укажите тему (Тема: ...) и язык работы.'}[lang]
+            missing=missing_order_question(o,lang)
+            if missing: return missing
             return o['quote_text']
     return None
 
@@ -507,7 +536,7 @@ async def run():
         # Never replay pre-upgrade conversations as fresh work.
         cutoff=rows('SELECT COALESCE(MAX(id),0) AS n FROM messages',path=settings.db_path)[0]['n']
         setmeta('v82_message_cutoff',cutoff); setmeta('order_v5_cursor',max(cutoff,baseline())); setmeta('v82_setup_done','1')
-    log.info('Student Kerek V8.2: conversation and AI Studio guards separated')
+    log.info('Student Kerek V8.3: free-form topics and multilingual consent')
     handlers.load_system_prompt=price_prompt; handlers.order_reply_hook=order_reply
     server=uvicorn.Server(uvicorn.Config(app,host='0.0.0.0',port=int(os.environ.get('PORT','8080')),access_log=False,log_level='warning'))
     # Let the existing bot manage shutdown signals.

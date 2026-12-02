@@ -9,9 +9,7 @@ def fingerprint(o):
     return hashlib.sha256(json.dumps({k:o.get(k) for k in FIELDS},ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
 def exact_yes(text):
-    v=flow.norm(text).strip(' .,!;:')
-    v=re.sub(r"^(?:bo'ldi|boldi|boldı|болди|болды|бўлди)\s*[,!.]?\s+", "", v)
-    return bool(re.fullmatch(r"(?:ha|xa|xo'p|hop|ho'p|xop|mayli|roziman|awa|áwa|aua|axa|aha|maqul|maqúl|аўа|ауа|ава|аха|мақул|ҳа|ха|хоп|майли|да|хорошо|согласен|согласна|ok|okay|ок|ishlay\s*bering|ishlayvering|boshlayvering|isley\s+beri[nń]|ислей\s+бери[нң]|начинайте|делайте|ишлай\s*беринг|бошлайверинг|ислейвери[нң])(?:\s*[👍👌✅])?|[👍👌✅]",v))
+    return flow.exact_yes(text)
 
 def migrate(c):
     cols={r[1] for r in c.execute('PRAGMA table_info(orders)')}
@@ -82,6 +80,10 @@ def observe(c,event,before,oid):
     if before and before.get('studio_consent') and before.get('studio_hash')!=fingerprint(o):
         hold(c,o,'Tasdiqdan keyin talablar o‘zgardi'); return
     if before and before.get('quote_id') and before.get('status')=='negotiating':
+        if o['status']=='negotiating' and not o.get('quote_id') and any(before.get(k)!=o.get(k) for k in ('topic','language','quantity','rate_code','total','extra_keys','notes')):
+            # A clarification or revised specification needs a fresh quote, not a handoff.
+            c.execute('UPDATE orders SET studio_reason=NULL WHERE id=?',(oid,))
+            return
         # An unclear answer never stops chat or prevents the next fresh quotation.
         c.execute("UPDATE orders SET status='negotiating',confirmed_id=NULL,evidence='',quote_id=NULL,studio_consent=NULL,studio_hash=NULL,studio_reason=?,notified=0 WHERE id=? AND status IN ('new','negotiating')",('Rozilik noaniq; yangi tasdiq kerak',oid))
         guard.record(c,event,o.get('customer') or '', 'Rozilik noaniq; yangi tasdiq kerak',oid)
