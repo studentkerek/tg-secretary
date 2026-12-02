@@ -10,6 +10,8 @@ import httpx, uvicorn
 from .config import settings
 from . import db, handlers, llm, customer_inbox as inbox, ai_studio as studio, revision_guard as guard, studio_templates as templates
 from .__main__ import main as bot_main
+from . import customer_menu as menu
+from .menu_bridge import Bridge
 
 log = logging.getLogger('student_kerek')
 ROOT = Path(settings.db_path).parent
@@ -41,6 +43,7 @@ def init():
         flow.migrate(c)
         inbox.migrate(c)
         studio.migrate(c)
+        menu.configure(c)
 
 def rows(sql,args=(),path=STORE):
     with connect(path) as c: return [dict(r) for r in c.execute(sql,args)]
@@ -88,7 +91,7 @@ async def health(): return {'ok':True}
 @app.get('/api/state',dependencies=[Depends(auth)])
 async def state():
     with connect() as c: price_settings=flow.policy(c)
-    return {'templates':rows('SELECT id,rate_code,format,name,notes,created FROM studio_templates WHERE active=1 ORDER BY created DESC'),'manual_requests':rows("SELECT * FROM studio_manual_requests WHERE state='open' ORDER BY updated DESC LIMIT 500"),'orders':rows('SELECT * FROM orders WHERE COALESCE(archived,0)=0 ORDER BY id DESC LIMIT 1000'),'studio_jobs':rows('SELECT id,order_id,state,model,format,input_tokens,output_tokens,error,review,created,updated FROM studio_jobs WHERE order_id IN (SELECT id FROM orders WHERE COALESCE(archived,0)=0) ORDER BY id DESC LIMIT 1000'),'rates':rates(),'customers':rows("SELECT * FROM customer_inbox ORDER BY last_seen DESC LIMIT 1000"),'rate_requests':rows('SELECT id,name,sample FROM rate_requests WHERE resolved=0 ORDER BY id DESC LIMIT 100'), 'settings':{'studio_configured':studio.configured(),'studio_model':studio.model_name(),'studio_auto':meta('studio_auto')=='on','studio_require_paid':meta('studio_require_paid')=='on','paused':await db.get_state_bool('paused'),'approval':await db.get_state_bool('approval_mode'),'delay':int(await db.get_state('delay_override') or settings.auto_reply_delay_seconds),'away':int(await db.get_state('away_delay_override') or settings.away_reply_delay_seconds),'auto_orders':meta('auto_orders')!='off', 'suggest_services':meta('suggest_services')!='off','customer_inbox':meta('customer_inbox')!='off','customer_alerts':meta('customer_alerts')!='off','folder_sync':meta('folder_sync')=='on','folder_name':meta('folder_name') or 'Mijozlar','folder_configured':bool(os.environ.get('TG_FOLDER_API_ID') and os.environ.get('TG_FOLDER_API_HASH') and os.environ.get('TG_FOLDER_SESSION')), 'folder_health':meta('folder_health') or '', **price_settings}}
+    return {'templates':rows('SELECT id,rate_code,format,name,notes,created FROM studio_templates WHERE active=1 ORDER BY created DESC'),'manual_requests':rows("SELECT * FROM studio_manual_requests WHERE state='open' ORDER BY updated DESC LIMIT 500"),'orders':rows('SELECT * FROM orders WHERE COALESCE(archived,0)=0 ORDER BY id DESC LIMIT 1000'),'studio_jobs':rows('SELECT id,order_id,state,model,format,input_tokens,output_tokens,error,review,created,updated FROM studio_jobs WHERE order_id IN (SELECT id FROM orders WHERE COALESCE(archived,0)=0) ORDER BY id DESC LIMIT 1000'),'rates':rates(),'customers':rows("SELECT * FROM customer_inbox ORDER BY last_seen DESC LIMIT 1000"),'rate_requests':rows('SELECT id,name,sample FROM rate_requests WHERE resolved=0 ORDER BY id DESC LIMIT 100'), 'settings':{'menu_enabled':meta('menu_enabled')!='off','menu_auto':meta('menu_auto')!='off','studio_configured':studio.configured(),'studio_model':studio.model_name(),'studio_auto':meta('studio_auto')=='on','studio_require_paid':meta('studio_require_paid')=='on','paused':await db.get_state_bool('paused'),'approval':await db.get_state_bool('approval_mode'),'delay':int(await db.get_state('delay_override') or settings.auto_reply_delay_seconds),'away':int(await db.get_state('away_delay_override') or settings.away_reply_delay_seconds),'auto_orders':meta('auto_orders')!='off', 'suggest_services':meta('suggest_services')!='off','customer_inbox':meta('customer_inbox')!='off','customer_alerts':meta('customer_alerts')!='off','folder_sync':meta('folder_sync')=='on','folder_name':meta('folder_name') or 'Mijozlar','folder_configured':bool(os.environ.get('TG_FOLDER_API_ID') and os.environ.get('TG_FOLDER_API_HASH') and os.environ.get('TG_FOLDER_SESSION')), 'folder_health':meta('folder_health') or '', **price_settings}}
 
 @app.post('/api/templates',dependencies=[Depends(auth)])
 async def upload_template(request:Request,rate_code:str,fmt:str,name:str,notes:str=''):
@@ -129,6 +132,7 @@ class NewRate(BaseModel):
     price:int=Field(ge=1,le=100000000)
     aliases:str=Field(default='',max_length=500)
     request_id:int|None=None
+    menu_label:str=Field(default='',max_length=64)
 
 @app.post('/api/rates',dependencies=[Depends(auth)])
 async def new_rate(data:NewRate):
@@ -140,10 +144,39 @@ async def new_rate(data:NewRate):
             existing={flow.norm(row['name']),*(flow.norm(a) for a in (row['aliases'] or '').split(',') if a.strip())}
             if terms & existing: raise HTTPException(409,'Bu xizmat yoki kalit so‘z mavjud')
         code='custom_'+uuid.uuid4().hex[:16]
-        c.execute('INSERT INTO rates(code,name,unit,price,aliases) VALUES(?,?,?,?,?)',(code,name,data.unit,data.price,data.aliases.strip()))
+        c.execute('INSERT INTO rates(code,name,unit,price,aliases,menu_label) VALUES(?,?,?,?,?,?)',(code,name,data.unit,data.price,data.aliases.strip(),data.menu_label.strip()))
         if data.request_id is not None: c.execute('UPDATE rate_requests SET resolved=1 WHERE id=?',(data.request_id,))
         c.execute('UPDATE rate_requests SET resolved=1 WHERE name=?',(flow.norm(name),))
     return {'code':code}
+
+class MenuRate(BaseModel):
+    label:str=Field(min_length=1,max_length=64)
+    visible:bool=True
+
+@app.patch('/api/menu-rates/{code}',dependencies=[Depends(auth)])
+async def menu_rate(code:str,data:MenuRate):
+    if not rows('SELECT code FROM rates WHERE code=?',(code,)): raise HTTPException(404)
+    if not data.label.strip(): raise HTTPException(422,'Túyme atın jazıń')
+    write('UPDATE rates SET menu_label=?,menu_visible=? WHERE code=?',(data.label.strip(),int(data.visible),code)); return {'ok':True}
+
+@app.post('/api/customers/{chat}/menu',dependencies=[Depends(auth)])
+async def send_customer_menu(chat:str):
+    from telegram import Bot
+    from types import SimpleNamespace
+    import sys
+    found=rows("SELECT * FROM customer_inbox WHERE chat_id=? AND status<>'excluded'",(chat,))
+    if not found: raise HTTPException(404,'Mijoz topilmadi')
+    b=Bridge(sys.modules[__name__]); cid=found[0]['conn_id']
+    # Use the live bridge's lock to avoid racing with customer button presses.
+    b=getattr(handlers.menu_text_hook,'__self__',b)
+    async with Bot(settings.tg_bot_token) as bot:
+        ctx=SimpleNamespace(bot=bot)
+        async with b.lock(cid,int(chat)):
+            if not await b.allowed(cid,int(chat),ctx): raise HTTPException(409,'Bu chatga menyu yuborish hozir mumkin emas')
+            if b.has_open(cid,int(chat)) or menu.active(b.current(cid,int(chat))): raise HTTPException(409,'Mijozda faol buyurtma yoki menyu bor')
+            try: await b.start(ctx,cid,int(chat))
+            except Exception: raise HTTPException(502,'Telegram menyuni qabul qilmadi. Business ruxsatini tekshiring.')
+    return {'ok':True}
 
 @app.delete('/api/rate-requests/{rid}',dependencies=[Depends(auth)])
 async def dismiss_request(rid:int):
@@ -208,6 +241,8 @@ async def manual(data:Manual):
     return {'id':oid}
 
 class Config(BaseModel):
+    menu_enabled:bool|None=None
+    menu_auto:bool|None=None
     paused:bool|None=None
     approval:bool|None=None
     delay:int|None=Field(default=None,ge=0,le=3600)
@@ -231,7 +266,7 @@ class Config(BaseModel):
 @app.patch('/api/settings',dependencies=[Depends(auth)])
 async def update_settings(data:Config):
     for key,val in data.model_dump(exclude_none=True).items():
-        if key in ('studio_auto','studio_require_paid','auto_orders','smart_pricing','suggest_services','customer_inbox','customer_alerts','folder_sync'): setmeta(key,'on' if val else 'off')
+        if key in ('menu_enabled','menu_auto','studio_auto','studio_require_paid','auto_orders','smart_pricing','suggest_services','customer_inbox','customer_alerts','folder_sync'): setmeta(key,'on' if val else 'off')
         elif key.startswith('extra_') or key=='folder_name':
             setmeta(key,val)
             if key=='folder_name': write("UPDATE customer_inbox SET folder_state='pending' WHERE status='new'")
@@ -361,6 +396,9 @@ async def enrich(event, fields, active):
 async def process_event(event):
     if rows('SELECT 1 FROM order_events WHERE message_id=?',(event['id'],)): return
     cid,chat=event['conn_id'],event['chat_id']
+    with connect() as c:
+        if menu.active(menu.get(c,cid,chat)) or (event['role']=='assistant' and menu.NOTICE in event['content']):
+            return
     if event.get('tg_message_id') is not None and rows('SELECT id FROM messages WHERE conn_id=? AND chat_id=? AND role=? AND tg_message_id=? AND id<? LIMIT 1',(cid,chat,event['role'],event['tg_message_id'],event['id']),settings.db_path):
         return
     if event.get('deleted_at') or not event.get('is_enabled') or event.get('paused') or event.get('relationship') in inbox.PRIVATE_RELATIONSHIPS: return
@@ -613,8 +651,10 @@ async def run():
         # Never replay pre-upgrade conversations as fresh work.
         cutoff=rows('SELECT COALESCE(MAX(id),0) AS n FROM messages',path=settings.db_path)[0]['n']
         setmeta('v82_message_cutoff',cutoff); setmeta('order_v5_cursor',max(cutoff,baseline())); setmeta('v82_setup_done','1')
-    log.info('Student Kerek V8.5: attachment vision and Karakalpak-only chat')
+    log.info('Student Kerek V9: Karakalpak inline order menu')
     handlers.load_system_prompt=price_prompt; handlers.order_reply_hook=order_reply
+    import sys
+    bridge=Bridge(sys.modules[__name__]); handlers.menu_text_hook=bridge.text; handlers.menu_callback_hook=bridge.callback
     server=uvicorn.Server(uvicorn.Config(app,host='0.0.0.0',port=int(os.environ.get('PORT','8080')),access_log=False,log_level='warning'))
     # Let the existing bot manage shutdown signals.
     import contextlib

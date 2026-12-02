@@ -23,6 +23,13 @@ _ingest_locks = {}
 def _ingest_lock(cid,chat):
     return _ingest_locks.setdefault((cid,chat),asyncio.Lock())
 
+menu_text_hook = None
+menu_callback_hook = None
+
+async def on_menu_callback(update,ctx):
+    if menu_callback_hook: await menu_callback_hook(update,ctx)
+    elif update.callback_query: await update.callback_query.answer("Túyme házir islemeydi.")
+
 order_reply_hook = None  # set only by the Mini App entrypoint
 
 
@@ -512,6 +519,11 @@ async def _handle_inbound_text(
 
     approval_mode = await db.get_state_bool("approval_mode")
     needs_approval = escalate or approval_mode
+    if menu_text_hook and not needs_approval:
+        try:
+            if await menu_text_hook(ctx,msg,conn_id,chat_id,text_content): return
+        except Exception:
+            log.exception("MENU_TEXT_FAILED")
 
     history = await db.load_history(
         conn_id=conn_id, chat_id=chat_id, limit=settings.history_turns * 2

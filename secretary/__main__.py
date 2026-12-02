@@ -8,6 +8,7 @@ from telegram.ext import (
     BusinessConnectionHandler,
     BusinessMessagesDeletedHandler,
     CommandHandler,
+    CallbackQueryHandler,
     ContextTypes,
     MessageHandler,
     filters,
@@ -75,6 +76,7 @@ async def main() -> None:
     )
     app.add_handler(BusinessMessagesDeletedHandler(handlers.on_business_deleted))
     app.add_handler(CommandHandler("start", handlers.on_start))
+    app.add_handler(CallbackQueryHandler(handlers.on_menu_callback,pattern=r"^sk9:"))
     commands.register(app)
     app.add_error_handler(_on_error)
 

@@ -1,0 +1,20 @@
+STUDENT KEREK V9 — Telegram Business buyırtpa túymeleri
+
+V8.5 asosidagi yangilanish. Mijozning Telegram Business orqali ulangan jeke chatına inline tugmalar yuboriladi. Alohida mijoz Mini App kerak emas. Telegram Business chatida faqat Telegram ruxsat bergan suhbatga yozish mumkin.
+
+O‘rnatish: bazani zaxiralang; ZIP ni mavjud loyiha ildiziga oching. Git status orqali maxfiy fayllar yo‘qligini tekshiring. Commit/push qiling. Railway Variables va Start Command V8.5 kabi qoladi. FULL arxiv ham mavjud. Eski .env va DB fayllarini o‘chirmang.
+
+Mini App → Sozlamalar → Buyırtpa túymeleri:
+- «Buyırtpa túymeleri» menyuni yoqadi/o‘chiradi.
+- «Avtomat túymeli menyu» salomlashganda yangi menyu yuboradi. O‘chirilsa, /menu orqali ochiladi.
+- «Jańa túyme qosıw»: qoraqalpoqcha nom, birlik, narx va kerak bo‘lsa kalit so‘zlar. Yangi tarif ham yaratiladi.
+- Mavjud tarifni menyuda ko‘rsatish/yashirish, nomini tahrirlash. Custom xizmat uchun qoraqalpoqcha nomni egasi yozishi kerak. 20 tadan sahifalanadi.
+- Mijozlar → «Túymeli menyu jiberiw»: mavjud mijozga qo‘lda yuborish. Faqat ruxsatli, pauzada bo‘lmagan va faol menyu/kelishuvsiz chatga.
+
+Buyurtma jarayoni: xizmat → miqdor → mavzu → hujjat tili → so‘ralgan muddat → qo‘shimcha talablar → to‘liq narx → «Awa, isley beriń». Mavzu va kerak bo‘lsa miqdor/muddat/izoh matnda yuboriladi. Surat V8.5 orqali o‘qiladi; mavzu yoki qo‘shimcha talab bosqichida o‘qilgan surat talablari saqlanadi. Erkin yozishma xizmat tanlash bosqichida davom etishi mumkin yoki «Erkin jazısıw» tugmasi bosiladi. Eski tugmalar bosilmaydi; har bosqichda token almashadi. Menyu 30 daqiqada eskiradi. Mijoz tasdiqlamasa API ish boshlamaydi. AI Studio navbati faqat tasdiqlangan, to‘liq va ruxsatli yangi buyurtmaga ochiladi; oldingi yakunlangan buyurtmalar qayta ishlanmaydi, to‘lov avtomatik tasdiqlanmaydi, tayyor fayl avtomatik mijozga yuborilmaydi.
+
+Menyu oxiridagi izoh AI yordamchisi buyurtmani aniqlashi va tayyorlashda yordam berishini, Berdimurat esa tayyor ishni tekshirishini tushuntiradi. AI avtomatik qoralama yaratgani uchun «hamma ish qo‘lda teriladi» deb yozilmagan.
+
+Test: 125 mahalliy unittest o‘tdi, Python compileall va JavaScript node --check o‘tdi. Telegram callback va sendMessage haqiqiy Business akkauntida sinovdan o‘tkazilmagan; API modeli, HTTP 400, tarmoq, Railway va mijozga yetkazish jonli tekshiruvni talab qiladi. V9 menyu moduli avvalgi OpenAI API model sozlamalarini o‘zgartirmaydi. 15 soniya sozlamasi avvalgidek; menyu tugmasi bosilganda javob bevosita ishlanadi.
+
+Sinov: boshqa akkauntdan salom yoki /menu yozing, xizmatni bosing, bosqichlarni to‘ldiring; jami narx chiqmaguncha tasdiqlash bo‘lmasin. So‘ng tasdiqlang va Mini App → AI Studio’da tekshiring. Eski tugmani yana bosganda yangi job yaratilmasin. Agar tugma bosilganda Telegram javob bermasa, Deploy Logs dagi MENU_CALLBACK_FAILED va business connection ruxsatlarini tekshiring. Bot API 48 soatlik javob berish ruxsati kabi Telegram cheklovlari amalda qoladi.
