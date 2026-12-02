@@ -88,7 +88,7 @@ async def health(): return {'ok':True}
 @app.get('/api/state',dependencies=[Depends(auth)])
 async def state():
     with connect() as c: price_settings=flow.policy(c)
-    return {'templates':rows('SELECT id,rate_code,format,name,notes,created FROM studio_templates WHERE active=1 ORDER BY created DESC'),'manual_requests':rows("SELECT * FROM studio_manual_requests WHERE state='open' ORDER BY updated DESC LIMIT 500"),'orders':rows('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),'studio_jobs':rows('SELECT id,order_id,state,model,format,input_tokens,output_tokens,error,review,created,updated FROM studio_jobs ORDER BY id DESC LIMIT 1000'),'rates':rates(),'customers':rows("SELECT * FROM customer_inbox ORDER BY last_seen DESC LIMIT 1000"),'rate_requests':rows('SELECT id,name,sample FROM rate_requests WHERE resolved=0 ORDER BY id DESC LIMIT 100'), 'settings':{'studio_configured':studio.configured(),'studio_model':studio.model_name(),'studio_auto':meta('studio_auto')=='on','studio_require_paid':meta('studio_require_paid')=='on','paused':await db.get_state_bool('paused'),'approval':await db.get_state_bool('approval_mode'),'delay':int(await db.get_state('delay_override') or settings.auto_reply_delay_seconds),'away':int(await db.get_state('away_delay_override') or settings.away_reply_delay_seconds),'auto_orders':meta('auto_orders')!='off', 'suggest_services':meta('suggest_services')!='off','customer_inbox':meta('customer_inbox')!='off','customer_alerts':meta('customer_alerts')!='off','folder_sync':meta('folder_sync')=='on','folder_name':meta('folder_name') or 'Mijozlar','folder_configured':bool(os.environ.get('TG_FOLDER_API_ID') and os.environ.get('TG_FOLDER_API_HASH') and os.environ.get('TG_FOLDER_SESSION')), 'folder_health':meta('folder_health') or '', **price_settings}}
+    return {'templates':rows('SELECT id,rate_code,format,name,notes,created FROM studio_templates WHERE active=1 ORDER BY created DESC'),'manual_requests':rows("SELECT * FROM studio_manual_requests WHERE state='open' ORDER BY updated DESC LIMIT 500"),'orders':rows('SELECT * FROM orders WHERE COALESCE(archived,0)=0 ORDER BY id DESC LIMIT 1000'),'studio_jobs':rows('SELECT id,order_id,state,model,format,input_tokens,output_tokens,error,review,created,updated FROM studio_jobs WHERE order_id IN (SELECT id FROM orders WHERE COALESCE(archived,0)=0) ORDER BY id DESC LIMIT 1000'),'rates':rates(),'customers':rows("SELECT * FROM customer_inbox ORDER BY last_seen DESC LIMIT 1000"),'rate_requests':rows('SELECT id,name,sample FROM rate_requests WHERE resolved=0 ORDER BY id DESC LIMIT 100'), 'settings':{'studio_configured':studio.configured(),'studio_model':studio.model_name(),'studio_auto':meta('studio_auto')=='on','studio_require_paid':meta('studio_require_paid')=='on','paused':await db.get_state_bool('paused'),'approval':await db.get_state_bool('approval_mode'),'delay':int(await db.get_state('delay_override') or settings.auto_reply_delay_seconds),'away':int(await db.get_state('away_delay_override') or settings.away_reply_delay_seconds),'auto_orders':meta('auto_orders')!='off', 'suggest_services':meta('suggest_services')!='off','customer_inbox':meta('customer_inbox')!='off','customer_alerts':meta('customer_alerts')!='off','folder_sync':meta('folder_sync')=='on','folder_name':meta('folder_name') or 'Mijozlar','folder_configured':bool(os.environ.get('TG_FOLDER_API_ID') and os.environ.get('TG_FOLDER_API_HASH') and os.environ.get('TG_FOLDER_SESSION')), 'folder_health':meta('folder_health') or '', **price_settings}}
 
 @app.post('/api/templates',dependencies=[Depends(auth)])
 async def upload_template(request:Request,rate_code:str,fmt:str,name:str,notes:str=''):
@@ -186,6 +186,20 @@ class Manual(BaseModel):
     language:str=Field(default='',max_length=100)
     deadline:str=Field(default='',max_length=150)
     notes:str=Field(default='',max_length=2000)
+class ArchiveConfirm(BaseModel):
+    confirm:str
+
+@app.post('/api/orders/archive-all',dependencies=[Depends(auth)])
+async def archive_orders(data:ArchiveConfirm):
+    if data.confirm!='ARCHIVE_ALL': raise HTTPException(422,'Tasdiqlash kerak')
+    async with FLOW_LOCK:
+        cutoff=rows('SELECT COALESCE(MAX(id),0) AS n FROM messages',path=settings.db_path)[0]['n']
+        with connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            count=studio.archive_all(c)
+            c.execute('INSERT OR REPLACE INTO meta VALUES(?,?)',('order_v5_cursor',str(max(cutoff,baseline()))))
+    return {'ok':True,'archived':count}
+
 @app.post('/api/orders',dependencies=[Depends(auth)])
 async def manual(data:Manual):
     r=next((x for x in rates() if x['code']==data.service),None)
@@ -226,7 +240,7 @@ async def update_settings(data:Config):
     return {'ok':True}
 
 class StudioAction(BaseModel):
-    action:str=Field(pattern=r'^(consent|start|release|cancel|reviewed|send_owner)$')
+    action:str=Field(pattern=r'^(consent|start|owner_start|release|cancel|reviewed|send_owner)$')
     evidence:str=Field(default='',max_length=500)
     attachment_reviewed:bool=False
 
@@ -259,6 +273,10 @@ async def studio_action(oid:int,data:StudioAction):
         elif data.action=='start':
             if not studio.configured(): raise HTTPException(409,'OPENAI_API_KEY Railway’da sozlanmagan')
             try: studio.enqueue(c,o,studio.model_name(),meta('studio_require_paid')=='on')
+            except ValueError as e: raise HTTPException(409,str(e))
+        elif data.action=='owner_start':
+            if not studio.configured(): raise HTTPException(409,'OPENAI_API_KEY Railway’da sozlanmagan')
+            try: studio.owner_start(c,o,studio.model_name(),meta('studio_require_paid')=='on',data.attachment_reviewed)
             except ValueError as e: raise HTTPException(409,str(e))
         elif data.action=='release': studio.release(c,o)
         elif data.action=='cancel':
@@ -293,7 +311,7 @@ async def enrich(event, fields, active):
     if fields.get('payment_claim') or text.startswith('['): return fields
     if not fields.get('service') and flow.unknown_service(text) and (not active or active.get('status')!='negotiating'):
         fields['unknown_service']=flow.unknown_service(text); return fields
-    if studio.exact_yes(text): return fields
+    if studio.exact_yes(text) or flow.no_extras(text): return fields
     fields=flow.contextual_details(text,fields,active)
     if active and fields.get('topic') and (fields.get('language') or active.get('language')) and not flow.requirement_changes(text): return fields
     if active and fields.get('language') and not fields.get('topic') and active.get('topic') not in (None,'','Mavzu aniqlashtirilmoqda') and not flow.requirement_changes(text): return fields
@@ -438,6 +456,11 @@ def missing_order_question(o,lang):
     elif no_lang: out.append(l)
     return ' '.join(out)
 
+def chat_language(conn_id,chat_id,text):
+    if not text.startswith('['): return flow.language(text)
+    recent=rows("SELECT content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL AND content NOT LIKE '[%' ORDER BY id DESC LIMIT 6",(conn_id,chat_id),settings.db_path)
+    return next((flow.language(r['content']) for r in recent if r['content'].strip()),'qqc')
+
 async def order_reply(conn_id,chat_id,text):
     """Run before chat generation, while existing owner/approval guards still apply."""
     if llm._pay_customer_claim(text): return llm._pay_pending_reply(text)
@@ -447,7 +470,7 @@ async def order_reply(conn_id,chat_id,text):
         # Process any unsent event in this chat first; worker replays safely after restart.
         events=rows(EVENT_SELECT+' WHERE m.id>? AND m.conn_id=? AND m.chat_id=? ORDER BY m.id',(cursor,conn_id,chat_id),settings.db_path)
         for e in events: await process_event(e)
-        if guard.is_revision(text) or guard.is_status_question(text) or text.startswith('['): return handlers.contact_owner_reply(text)
+        if guard.is_revision(text) or guard.is_status_question(text): return handlers.contact_owner_reply(text,chat_language(conn_id,chat_id,text))
         active=rows("SELECT o.* FROM orders o JOIN studio_jobs j ON o.id=j.order_id WHERE o.conn_id=? AND o.chat_id=? AND o.status IN ('work','ready') AND j.state IN ('queued','running','ready') ORDER BY j.id DESC LIMIT 1",(conn_id,str(chat_id)))
         if active:
             last=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',(conn_id,chat_id),settings.db_path)
@@ -460,7 +483,10 @@ async def order_reply(conn_id,chat_id,text):
         known=flow.custom_details(text,rates(),flow.details(text))
         if rows('SELECT 1 FROM unknown_rate_events WHERE message_id=?',(last[0]['id'],)) or (not known.get('service') and flow.unknown_service(text) and (not current or current[0]['status']!='negotiating')):
             return handlers.contact_owner_reply(text)
-        if not current: return handlers.contact_owner_reply(text) if studio.exact_yes(text) or text.startswith('[') else None
+        if text.startswith('['):
+            lang=chat_language(conn_id,chat_id,text)
+            return {'qqc':'Сүўретти алдым. Қандай жумыс керек? Темасын, неше бет яки слайд кереклигин жазың.','qq':'Súwretti aldım. Qanday jumıs kerek? Temasın, neshe bet yamasa slayd kerekligin jazıń.','uz':'Rasmni oldim. Qanday xizmat kerak? Mavzu va bet yoki slayd sonini yozing.','uzc':'Расмни олдим. Қандай хизмат керак? Мавзу ва бет ёки слайд сонини ёзинг.','ru':'Фото получено. Уточните вид работы, тему и количество страниц или слайдов.'}[lang]
+        if not current: return handlers.contact_owner_reply(text,chat_language(conn_id,chat_id,text)) if studio.exact_yes(text) else None
         o=current[0]; lang=o['customer_lang'] or flow.language(text)
         if o['status']=='new' and o['confirmed_id']==last[0]['id']:
             ack=flow.LABELS[lang][2]
@@ -471,10 +497,12 @@ async def order_reply(conn_id,chat_id,text):
         if o['status']=='negotiating' and studio.exact_yes(text) and o.get('quote_text'):
             # If the preceding quote was not durably recorded, ask for fresh consent, never spend on guesswork.
             return missing_order_question(o,lang) or o['quote_text']
-        if o['status']=='negotiating' and o['quote_text'] and not o['quote_id'] and (flow.requirement_changes(text) or not flow.re.search(flow.REFUSAL,flow.norm(text))):
+        if o['status']=='negotiating' and o.get('rate_code') and o.get('quantity') and (flow.no_extras(text) or not o.get('quote_id')) and (flow.no_extras(text) or flow.requirement_changes(text) or not flow.re.search(flow.REFUSAL,flow.norm(text))):
             missing=missing_order_question(o,lang)
             if missing: return missing
-            return o['quote_text']
+            return o['quote_text'] or flow.quote(o,lang)
+        if o['status']=='negotiating' and not flow.re.search(flow.REFUSAL,flow.norm(text)):
+            return missing_order_question(o,lang) or (o.get('quote_text') if not o.get('quote_id') else None)
     return None
 
 async def notify():
@@ -496,7 +524,7 @@ async def notify():
                         response=await client.post(f'https://api.telegram.org/bot{settings.tg_bot_token}/sendMessage',json=payload)
                 if response.is_success and response.json().get('ok'): write('UPDATE customer_inbox SET notified=1 WHERE chat_id=?',(lead['chat_id'],))
             except Exception: log.warning('Customer alert failed; retry later')
-    for o in rows("SELECT * FROM orders WHERE notified=0 AND (status='new' OR studio_hold=1 OR studio_reason IS NOT NULL OR (status='work' AND studio_consent IS NOT NULL)) ORDER BY id LIMIT 10"):
+    for o in rows("SELECT * FROM orders WHERE COALESCE(archived,0)=0 AND notified=0 AND (status='new' OR studio_hold=1 OR studio_reason IS NOT NULL OR (status='work' AND studio_consent IS NOT NULL)) ORDER BY id LIMIT 10"):
         text=f"Yangi qoralama #{o['id']:04d}\n{o['customer']}\n{o['service']} — {o['quantity']} {o['unit']}\nMavzu: {o['topic']}\nMuddat (so‘ralgan): {o['deadline'] or 'aniqlanmagan'}\nNarx: {o['total']:,} so‘m\nHolat: {o.get('studio_reason') or o['status']}"
         try:
             async with httpx.AsyncClient(timeout=15) as c:
@@ -536,7 +564,7 @@ async def run():
         # Never replay pre-upgrade conversations as fresh work.
         cutoff=rows('SELECT COALESCE(MAX(id),0) AS n FROM messages',path=settings.db_path)[0]['n']
         setmeta('v82_message_cutoff',cutoff); setmeta('order_v5_cursor',max(cutoff,baseline())); setmeta('v82_setup_done','1')
-    log.info('Student Kerek V8.3: free-form topics and multilingual consent')
+    log.info('Student Kerek V8.4: quotes, archive and owner start')
     handlers.load_system_prompt=price_prompt; handlers.order_reply_hook=order_reply
     server=uvicorn.Server(uvicorn.Config(app,host='0.0.0.0',port=int(os.environ.get('PORT','8080')),access_log=False,log_level='warning'))
     # Let the existing bot manage shutdown signals.

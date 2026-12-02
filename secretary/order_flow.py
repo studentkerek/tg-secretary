@@ -19,7 +19,7 @@ def exact_yes(text):
     v=norm(text).strip(' .,!;:')
     v=re.sub(r'[,!.;:]+',' ',v); v=' '.join(v.split())
     lead=r"(?:ha|xa|xo'p|hop|ho'p|xop|mayli|roziman|awa|áwa|aua|axa|aha|maqul|maqúl|аўа|ауа|ава|аха|мақул|ҳа|ха|хоп|майли|да|хорошо|согласен|согласна|ok|okay|ок|bo'ldi|boldi|boldı|boldu|болди|болды|бўлди|бўлды|bo'pti)"
-    command=r"(?:ishlay\s*ber(?:ing|in)|ishlayver(?:ing|in)|boshlayver(?:ing|in)|boshlang|isley\s*beri[nń]|isley\s*bereberi[nń]|исле[йи]\s*бери[нң]|ислейвери[нң]|ишлай\s*берин[г]?|ишлайверин[г]?|бошлайверин[г]?|начинайте|делайте|приступайте)"
+    command=r"(?:ishlay\s*ber(?:ing|in)|ishlayver(?:ing|in)|boshlayver(?:ing|in)|boshlang|isley\s*beri[nń]|isley\s*bereberi[nń]|исле[йи]\s*бер[иыі][нң]|ислейвер[иыі][нң]|ишлай\s*берин[г]?|ишлайверин[г]?|бошлайверин[г]?|начинайте|делайте|приступайте)"
     emoji=r'[👍👌✅]'
     return bool(re.fullmatch(r'(?:(?:'+lead+r')(?:\s+'+command+r')?|'+command+r')(?:\s*'+emoji+r')?|'+emoji,v))
 
@@ -31,6 +31,7 @@ def affirmative(s):
 
 def language(s):
     v=norm(s)
+    if re.search(r"[әөңү]|\b(?:исле[йи]\w*|буйыртпа\w*|жумыс\w*|талаплар|ҳәм|хаккында|ҳаққында|сағант|тилинде)\b",v): return "qqc"
     if re.search(r'\b(?:да|здравствуйте|нужно|нужен|сделайте|реферат\s+на|страниц\w*|согласен|завтра|оплатил|перевод)\b',v): return 'ru'
     if re.search('[а-яёқғўҳүңөә]',v):
         return 'uzc' if re.search(r'\b(?:керак|ишлай|пул|тўлов|эртага|ҳа|хоп)\b',v) else 'qqc'
@@ -64,12 +65,18 @@ def details(text):
     if m: fields['notes']=m.group(1).strip()[:1200]
     m=re.search(r'\b(?:ertaga|erteńge|erteń|erten|ertenge|bugun|búgin|бүгин|бугин|бугун|ертен|ертең|эртага|завтра|сегодня|послезавтра|\d{1,2}(?:[-–]\d{1,2})?\s*(?:kun|kún|күн|кун|дн[яей]+))\b[^\n.!?]*',text,re.I)
     if m: fields['deadline']=m.group(0).strip()[:150]
+    if 'deadline' not in fields:
+        tm=re.search(r'(?:sa[áa]t|soat|са[ағг]т|саат|сағант|сагант|час(?:ов)?|к)\s*\d{1,2}[:.]\d{2}(?:\s*(?:ге|га|gacha|ge|ǵa))?',text,re.I)
+        if tm: fields['deadline']=tm.group(0).strip()
     lang_match=WORK_LANGUAGE.search(text)
     if lang_match: fields['language']=lang_match.group(0).strip()[:100]
     return fields
 
 # Customer wording is deliberately accepted in Latin, Cyrillic and common unaccented spellings.
-WORK_LANGUAGE=re.compile(r"(?<!\w)(?:(?:qaraqalpaq|qoraqalpoq|karakalpak|қарақалпақ|каракалпак|қорақалпоқ|коракалпок)(?:sha|cha|ша|ча|ский|ском|\s+(?:tilinde|tilida|tilde|tilin(?:de|da)|тилинде|тилида|тилде|язык[еа]?))|(?:o[‘’'ʻʼ`]?zbek|uzbek|ўзбек|узбек)(?:cha|ша|ча|ский|ском|\s+(?:tilida|tilinde|тилида|тилинде))|ruscha|rus\s+tilida|rus\s+tilinde|русча|русском|русский|рус\s+тилинде|рус\s+тилида|english|inglizcha|ingliz\s+tilida|английском|английский|инглиз\s+тилида|латын|lotin|latin|кирилл(?:ица)?)(?!\w)",re.I)
+WORK_LANGUAGE=re.compile(r"(?<!\w)(?:(?:qaraqalpaq|qoraqalpoq|karakalpak|қарақалпақ|каракалпак|қорақалпоқ|коракалпок)(?:sha|cha|ша|ча|ский|ском|\s+(?:tilinde|tilida|tilde|tilin(?:de|da)|тилинде|тилида|тилде|язык[еа]?))|(?:o[‘’'ʻʼ`]?zbek|uzbek|ўзбек|узбек|өзбек|озбек)(?:cha|ша|ча|ский|ском|\s+(?:tilida|tilinde|тилида|тилинде))|ruscha|rus\s+tilida|rus\s+tilinde|русча|русском|русский|рус\s+тилинде|рус\s+тилида|english|inglizcha|ingliz\s+tilida|английском|английский|инглиз\s+тилида|латын|lotin|latin|кирилл(?:ица)?)(?!\w)",re.I)
+
+def no_extras(text):
+    return bool(re.fullmatch(r"(?:qosımsha\s+|qo.s(h)?imcha\s+|қосымша\s+|қўшимча\s+)?(?:talab\w*|талап\w*|талаб\w*|требовани\w*)\s+(?:joq|yo.q|жоқ|жок|йўқ|нет|emas|emes)|нет\s+(?:дополнительных\s+)?требований",norm(text).strip(" .!")))
 
 def clean_topic(value):
     # Never include the separate language declaration in the saved topic.
@@ -88,13 +95,13 @@ def contextual_details(text, fields, active):
     """Use a free-form answer as a topic only in an active, incomplete request."""
     result=dict(fields or {})
     if not active or active.get('status')!='negotiating': return result
-    if not result.get('language') and not active.get('language') and re.fullmatch(r'(?:(?:qaraqalpaq|qoraqalpoq|karakalpak|қарақалпақ|каракалпак|қорақалпоқ|коракалпок|uzbek|o[‘’\'ʻʼ`]?zbek|ўзбек|узбек|rus|рус|russian|english|инглиз|ingliz))',norm(text).strip(' .,!;:')):
+    if not result.get('language') and not active.get('language') and re.fullmatch(r'(?:(?:qaraqalpaq|qoraqalpoq|karakalpak|қарақалпақ|каракалпак|қорақалпоқ|коракалпок|uzbek|o[‘’\'ʻʼ`]?zbek|ўзбек|узбек|өзбек|озбек|rus|рус|russian|english|инглиз|ingliz))',norm(text).strip(' .,!;:')):
         result['language']=text.strip(' .,!;:')[:100]
         return result
     if result.get('topic') or active.get('topic') not in ('',None,'Mavzu aniqlashtirilmoqda'): return result
     if not active.get('quantity') or result.get('service') or result.get('quantity') or result.get('deadline') or result.get('notes') or result.get('payment_claim'): return result
     v=norm(text)
-    if affirmative(text) or requirement_changes(text) or text.startswith('[') or '?' in text or re.search(NEG,v): return result
+    if no_extras(text) or affirmative(text) or requirement_changes(text) or text.startswith('[') or '?' in text or re.search(NEG,v): return result
     candidate=clean_topic(text)
     if not candidate or not re.search(r'[^\W\d_]',candidate) or re.search(r"\b(?:salom|assalom|ассалом|салом|привет|rahmat|рахмат|спасибо|narx|baha|баҳа|баха|цена|qancha|qansha|қанша|канша|сколько|kerak|kerek|керек|керак|ishlay|isley|ислей|ишлай|tayyor|таяр|готов|xato|хато|қәте|кате|исправ|тўғрила|туўырла|ha|awa|аўа|ауа|да|ok|mayli|майли|болды|boldi|boldı)\b",norm(candidate)): return result
     if len(candidate)>2 and len(candidate.split())<=30: result['topic']=candidate
@@ -258,6 +265,7 @@ def process(c,event,fields,customer):
         if f.get('payment_claim'):
             c.execute('INSERT INTO order_events VALUES(?,?)',(mid,now)); return None
         changes=requirement_changes(text)
+        if no_extras(text): f.pop('topic',None); f.pop('notes',None)
         # AI may only classify a literal latest-message phrase; it cannot set a price.
         changes.update({k:v for k,v in f.get('extra_changes',{}).items() if k in EXTRAS and k not in changes and type(v) is bool})
         previous_keys=extra_keys(o) if o else set()
@@ -278,7 +286,7 @@ def process(c,event,fields,customer):
                 previous_keys=set(); new_keys={k for k,v in changes.items() if v}; changed=bool(new_keys)
         elif o and o['status']=='negotiating':
             # Revised quantity/service => invalidate previous quote and require fresh confirmation.
-            if (re.search(REFUSAL,norm(text)) and not changed) or re.search(r'\b(?:bekor|бийкар|отмен\w*)\b',norm(text)):
+            if (re.search(REFUSAL,norm(text)) and not changed and not no_extras(text)) or re.search(r'\b(?:bekor|бийкар|отмен\w*)\b',norm(text)):
                 c.execute("UPDATE orders SET quote_id=NULL,quote_text=NULL,updated=? WHERE id=?",(now,oid)); o['quote_id']=None; o['quote_text']=None
                 if re.search(r"\b(?:bekor|бийкар|отмен\w*)\b",norm(text)):
                     c.execute("UPDATE orders SET status='cancelled' WHERE id=?",(oid,)); o['status']='cancelled'
@@ -302,13 +310,13 @@ def process(c,event,fields,customer):
                 notes=(o.get('notes') or '')
                 if text.strip() not in notes.split('\n'): f['notes']=(notes+'\n'+text.strip()).strip()[-2000:]
             detail_changed=any(isinstance(f.get(k),str) and f[k].strip() and norm(f[k])!=norm(o.get(k)) for k in ('topic','language','notes'))
-            if o['status']=='negotiating' and detail_changed:
+            if o['status']=='negotiating' and (detail_changed or no_extras(text)):
                 c.execute('UPDATE orders SET quote_id=NULL,quote_text=NULL WHERE id=?',(oid,))
             for key in ('topic','language','deadline','notes'):
                 val=f.get(key)
                 if isinstance(val,str) and val.strip(): c.execute(f'UPDATE orders SET {key}=?,updated=? WHERE id=? AND status IN (\'new\',\'negotiating\')',(val.strip()[:{'topic':500,'language':100,'deadline':150,'notes':2000}[key]],now,oid))
             o=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
-            if o['status']=='negotiating' and o['rate_code'] and o['quantity']>0 and not o['quote_text'] and (changed or not re.search(REFUSAL,norm(text))):
+            if o['status']=='negotiating' and o['rate_code'] and o['quantity']>0 and not o['quote_text'] and (changed or no_extras(text) or not re.search(REFUSAL,norm(text))):
                 q=quote(o,o['customer_lang'] or language(text)); c.execute('UPDATE orders SET quote_text=?,updated=? WHERE id=?',(q,now,oid))
     c.execute('INSERT INTO order_events VALUES(?,?)',(mid,now))
     return oid

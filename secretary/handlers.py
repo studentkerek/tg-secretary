@@ -16,9 +16,9 @@ from .prompts import load_system_prompt
 
 log = logging.getLogger(__name__)
 
-def contact_owner_reply(text):
+def contact_owner_reply(text,lang=None):
     from .order_flow import language
-    return {'uz':'Iltimos, bu masala bo‘yicha Berdimurat bilan bog‘laning.','uzc':'Илтимос, бу масала бўйича Бердимурат билан боғланинг.','qq':'Bul másele boyınsha Berdimurat penen baylanısıń.','qqc':'Бул мәселе бойынша Бердимурат пенен байланысың.','ru':'Пожалуйста, свяжитесь с Бердимуратом по этому вопросу.'}[language(text)]
+    return {'uz':'Iltimos, bu masala bo‘yicha Berdimurat bilan bog‘laning.','uzc':'Илтимос, бу масала бўйича Бердимурат билан боғланинг.','qq':'Bul másele boyınsha Berdimurat penen baylanısıń.','qqc':'Бул мәселе бойынша Бердимурат пенен байланысың.','ru':'Пожалуйста, свяжитесь с Бердимуратом по этому вопросу.'}[lang or language(text)]
 
 order_reply_hook = None  # set only by the Mini App entrypoint
 
@@ -526,17 +526,21 @@ async def _handle_inbound_text(
     summary_row = await db.get_summary(conn_id=conn_id, chat_id=chat_id)
     summary_text = summary_row["summary"] if summary_row else None
 
+    from .order_flow import language as detect_language
+    fallback_lang=detect_language(text_content)
+    if text_content.startswith('['):
+        fallback_lang=next((detect_language(h['content']) for h in reversed(history) if h.get('content') and not h['content'].startswith('[')), 'qqc')
     order_answer = None
     if order_reply_hook is not None and relationship not in ("family", "partner", "close", "innercircle", "friend", "bff", "gf", "work", "close_friend"):
         try:
             order_answer = await asyncio.wait_for(order_reply_hook(conn_id, chat_id, text_content),timeout=8)
             if order_answer == "":
-                order_answer = contact_owner_reply(text_content)
+                order_answer = contact_owner_reply(text_content,fallback_lang)
         except Exception:
             log.exception("Order processing failed; using fallback")
-            order_answer = contact_owner_reply(text_content)
+            order_answer = contact_owner_reply(text_content,fallback_lang)
     if order_answer is None and text_content.startswith("["):
-        order_answer = contact_owner_reply(text_content)
+        order_answer = contact_owner_reply(text_content,fallback_lang)
     if order_answer is None and await _credit_exhausted():
         log.info("chat %s: credit limit reached, no reply", chat_id)
         if await _credit_notice_due():
@@ -544,7 +548,7 @@ async def _handle_inbound_text(
                 ctx, owner_chat_id,
                 "Credit used up: no replies until you top up.\nاعتبارت تموم شده؛ تا شارژ دوباره، جوابی فرستاده نمی\u200cشه.",
             )
-        order_answer = contact_owner_reply(text_content)
+        order_answer = contact_owner_reply(text_content,fallback_lang)
 
     typing = (
         None if needs_approval
@@ -559,7 +563,7 @@ async def _handle_inbound_text(
         ),timeout=12)
     except Exception as e:
         log.warning("LLM call failed (%s); using fallback",type(e).__name__)
-        reply_text = contact_owner_reply(text_content)
+        reply_text = contact_owner_reply(text_content,fallback_lang)
         # Optional independent backup; disabled unless owner explicitly enables it.
         if order_reply_hook is not None:
             try:
@@ -571,10 +575,12 @@ async def _handle_inbound_text(
         if typing is not None:
             typing.cancel()
 
+    if order_answer is not None and not approval_mode:
+        needs_approval=False
     if not reply_text or not reply_text.strip() or reply_text.strip().strip("`").strip().upper() in ("NO_REPLY","NO REPLY"):
-        reply_text = contact_owner_reply(text_content)
-    if escalate and not approval_mode:
-        reply_text = contact_owner_reply(text_content)
+        reply_text = contact_owner_reply(text_content,fallback_lang)
+    if escalate and not approval_mode and order_answer is None:
+        reply_text = contact_owner_reply(text_content,fallback_lang)
         needs_approval = False
 
     if _superseded(conn_id, chat_id, gen):

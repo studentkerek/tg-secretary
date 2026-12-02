@@ -1,0 +1,25 @@
+STUDENT KEREK V8.4 — 2026-12-02
+
+V8.3 asosida:
+- Qoraqalpoqcha (jumladan kirill) yozishmalar: «Озбек тилинде», «Талаплар жок», «Ислейберын» kabi iboralar.
+- «Talablar yo‘q» narxni rad etish deb olinmaydi. Narx va rozilik savoli qayta yuboriladi.
+- Server hisoblagan aniq narxli javob umumiy escalation matni bilan almashtirilmaydi.
+- Rasmga matnsiz javob: avvalgi suhbat tilidan foydalanib xizmatni aniqlashtirish.
+- AI Studio'da barcha faol buyurtmalar ko‘rinadi. Egasi saqlangan talablar asosida tasdiqlash dialogi orqali AI ishini boshlashi mumkin. Eski ochiq ishni avval egasi tekshirishi kerak. Yakunlangan ishlar va tuzatish so‘rovlari qayta ishlanmaydi.
+- Buyurtmalarni tozalash: ro‘yxatni arxivlaydi, navbatdagi ishni bekor qiladi. Ma’lumotlar bazasida takroriy ishga qarshi tarix qoladi. Ishlayotgan API so‘rovining xarajatini qaytarib bo‘lmaydi. Mijozlar, tariflar, shablonlar saqlanadi.
+- HTTP 400: soddalashtirilgan Responses payload, xato kodi/parametri ko‘rsatiladi, faqat 400 bilan muvaffaqiyatsiz tugagan va token sarfi qayd etilmagan ishni egasi bir marta qo‘lda qayta navbatga qo‘yishi mumkin (har yangi urinish uchun tasdiqlash talab qilinadi). Haqiqiy API orqali tekshirilmagan.
+- Avtomatik ish uchun to‘liq ma’lumot, haqiqiy narx taklifi, mijoz roziligi, API kaliti va yoqilgan avtomatik rejim talab qilinadi. Biriktirmalar egasi tomonidan ko‘riladi. Fayllar mijozga avtomatik yuborilmaydi.
+
+O‘RNATISH: V8.3 ustidan update ZIP yoki full ZIP ishlating. Baza va .env zaxirasini oling. ZIP’ni Codespaces loyihasiga yuklang:
+cd /workspaces/tg-secretary
+git pull --ff-only origin main
+ls *.zip
+unzip -o tg-secretary-V8.4-full.zip
+rm tg-secretary-V8.4-full.zip
+git status
+# Maxfiy fayllar yo‘qligini tekshiring.
+git add secretary/order_flow.py secretary/ai_studio.py secretary/handlers.py secretary/miniapp.py secretary/miniapp.html tests/v84_test.py V8_4_YANGILASH.txt
+git add -u -- tg-secretary-V8.4-full.zip  # faqat ZIP GitHub'da kuzatilgan bo‘lsa
+git commit -m "Student Kerek V8.4 order and studio fixes"
+git push origin HEAD
+Railway deploy logida V8.4 yozuvini tekshiring. Start Command va API kalitlarni saqlang. Mijozdan yangi sinov buyurtmasi yuboring, keyin AI Studio'da navbatni tekshiring. HTTP xato bo‘lsa, yangi xato kodini tekshiring. Avtomatik jarayon Telegram/Railway/pullik API bilan jonli sinovdan o‘tmagan.
