@@ -1,0 +1,27 @@
+STUDENT KEREK V8.5 — 2026-12-02
+
+V8.4 asosida tuzatishlar:
+- Telegram photo va image/PDF document: faylni Telegram orqali olib, OpenAI Responses API vision bilan o‘qiydi. Mijoz caption va oxirgi mijoz xabarlari hisobga olinadi. Rasm mazmuni buyurtma izohiga saqlanadi (izoh chegarasi 2000 belgi), mavzu/til/miqdor faqat aniqlansa qo‘shiladi. Rasmning o‘zi ishga rozilik emas. To‘lov cheki tasdiqlanmaydi. Noaniq fayl qo‘lda ko‘rish ro‘yxatiga olinadi. 10 MB gacha. DOCX/XLSX/PPTX mijoz biriktirmalarini avtomatik o‘qish ushbu versiyaga kiritilmagan (egasi ko‘radi).
+- OPENAI_API_KEY mavjud bo‘lsa, foto uchun qo‘shimcha vision so‘rov amalga oshiriladi (pullik); MEDIA_AI_MODEL ixtiyoriy, standart DOCUMENT_AI_MODEL yoki gpt-6.2-sol. Fayllar ochiq URL orqali emas, base64 orqali OpenAI'ga uzatiladi. Mijozlarni AI yordamida ma’lumotlarni qayta ishlash haqida xabardor qiling. Maxfiy hujjatlarni yubormaslikni so‘rang.
+- Qoraqalpoqcha chat: kirill yoki lotin oxirgi mijoz matniga qarab, mijoz matni bo‘lmasa kirill. Hujjat tili alohida. Qoraqalpoqcha deterministik javoblar, modelga qat’iy til yo‘riqnomasi, keng tarqalgan o‘zbekcha/ruscha xato iboralari filtri. Erkin generativ javobda mutlaq til kafolati yo‘q.
+- “Тағы кешегидей ...” yangi ishni eski ish tuzatishi deb avtomatik bloklamaydi. Aniq tuzatish va eski yakunlangan buyurtmalar himoyasi saqlangan.
+- “Өз бетинше” xizmatini tariflar bo‘limida Mustaqil ish sifatida sozlang; narx o‘ylab topilmaydi. Tarif yo‘q bo‘lsa buyurtma saqlanadi, aniqlashtirish so‘raladi. Tarif qo‘shilgach mijozning yangi xabarida qayta tekshiriladi. Oldindan mavjud boshqa tariflar o‘zgarmaydi.
+- Foto tahlili 15 soniyalik odatiy kutish bilan ustma-ust ishlashi uchun javob kechikishi xabar kelgan paytdan hisoblanadi. Tahlil 27 soniyada to‘xtatiladi; API va server ishlashi tufayli haqiqiy javob 15 soniyadan ortishi mumkin.
+- Tasdiqlangan narx va aniq rozilikdan so‘ng yangi buyurtma AI Studio’da ishlaydi; fayl mijozga avtomatik yuborilmaydi. Murakkab/aniq o‘qilmagan biriktirma egasi nazoratida.
+
+O‘RNATISH: V8.4 ustidan update yoki full ZIP. DB va .env zaxirasini oling. Codespaces'da:
+cd /workspaces/tg-secretary
+git pull --ff-only origin main
+ls *.zip
+unzip -o tg-secretary-V8.5-full.zip
+rm tg-secretary-V8.5-full.zip
+git status
+# Faqat dastur fayllari staged ekanini tekshiring; .env, DB yoki mijoz fayllarini yuklamang.
+git add secretary/customer_media.py secretary/reply_language.py secretary/handlers.py secretary/order_flow.py secretary/revision_guard.py secretary/miniapp.py tests/v85_test.py V8_5_YANGILASH.txt
+git diff --cached --stat
+git commit -m "Student Kerek V8.5 photo vision and Karakalpak replies"
+git push origin HEAD
+# FULL ZIP oldin commit qilingan bo‘lsa, uning o‘chirilishini git add -u -- tg-secretary-V8.5-full.zip orqali ham stage qiling.
+Railway Start Command va mavjud API kalitlar o‘zgarishsiz. Deploy Logs: MEDIA_ANALYZED category=task/receipt/unclear, MEDIA_API_HTTP_400/401/429, MEDIA_READ_FAILED, STUDIO_QUEUED. Maxfiy kalitni logga yoki chatga joylamang.
+
+Mahalliy 115 ta unittest muvaffaqiyatli. API testi mock orqali. Telegram/Railway jonli test qilinmagan.

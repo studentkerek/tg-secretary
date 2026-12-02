@@ -294,7 +294,7 @@ async def resolve_manual(rid:int):
     return {'ok':True}
 
 # The price and the consent decision are produced by code, not by a second AI.
-from . import order_flow as flow
+from . import order_flow as flow, customer_media, reply_language as rl
 original_prompt=handlers.load_system_prompt
 
 def price_prompt(*args,**kwargs):
@@ -344,10 +344,10 @@ async def enrich(event, fields, active):
             fields['unknown_service']=unknown.strip()
 
         # A new service/quantity must have an actual customer text anchor. Do not let a model silently revise a quote.
-        if not active and fields.get('service') and not fields.get('unknown_service'):
+        if not active and not fields.get('unknown_service'):
             customer_text=' '.join(r['content'] for r in recent if r['role']=='user')
             candidate=x.get('service'); qty=x.get('quantity')
-            if candidate in {r['code'] for r in rates()} and type(qty) is int and 1<=qty<=10000 and str(qty) in customer_text:
+            if candidate in {r['code'] for r in rates()} and type(qty) is int and 1<=qty<=10000 and str(qty) in customer_text and re.search(r'kerak|kerek|керек|керак|исле|ishla|isle|tayyor|таяр|нуж|сдела|подготов',flow.norm(customer_text)):
                 fields.setdefault('service',candidate); fields.setdefault('quantity',qty)
         for k,n in [('topic',500),('language',100),('deadline',150),('notes',1200)]:
             val=x.get(k)
@@ -370,6 +370,30 @@ async def process_event(event):
     p=profile[0] if profile else {}; name=' '.join(filter(None,[p.get('tg_first_name'),p.get('tg_last_name')])) or p.get('tg_username') or str(chat)
     if p.get('tg_username'): name+=' (@'+p['tg_username']+')'
     current=rows("SELECT * FROM orders WHERE conn_id=? AND chat_id=? AND status IN ('negotiating','new') AND COALESCE(studio_legacy,0)=0 AND COALESCE(studio_closed,0)=0 AND COALESCE(studio_hold,0)=0 ORDER BY id DESC LIMIT 1",(cid,str(chat)))
+    media=customer_media.decode(event['content']) if event['role']=='user' else None
+    if media is not None:
+        if not order_enabled: return
+        lang=chat_language(cid,chat,event['content'])
+        with connect() as c:
+            if media.get('category')=='receipt':
+                c.execute('INSERT OR IGNORE INTO order_events VALUES(?,?)',(event['id'],int(time.time())))
+                return
+            if meta('customer_inbox')!='off' and media.get('category') in ('task','unclear'):
+                # Keep an unclassified inbound attachment visible without treating it as a paid order.
+                inbox.record(c,event,{'service':'media','quantity':1},name,p.get('tg_username') or '')
+            prior=rows("SELECT content FROM messages WHERE conn_id=? AND chat_id=? AND role='user' AND id<? AND deleted_at IS NULL AND content NOT LIKE '[%' ORDER BY id DESC LIMIT 1",(cid,chat,event['id']),settings.db_path)
+            correction=bool(guard.is_revision(media.get('caption','')) or (prior and guard.is_revision(prior[0]['content'])))
+            if media.get('category')=='task' and not correction and not (current and current[0]['status']!='negotiating'):
+                oid=customer_media.store_task(c,event,media,rates(),name,current[0] if current else None,lang)
+                if oid:
+                    c.execute('UPDATE orders SET notified=0 WHERE id=?',(oid,))
+                    return
+            if current:
+                o=current[0]
+                # An unreadable attachment invalidates consent but never pauses the chat.
+                c.execute("UPDATE orders SET studio_attachment=1,studio_reason=?,studio_consent=NULL,studio_hash=NULL,quote_id=NULL,quote_text=NULL,notified=0 WHERE id=?",('Biriktirma egasi tomonidan tekshirilishi kerak',o['id']))
+            guard.record(c,event,name,'Biriktirma: egasi tekshirishi kerak',current[0]['id'] if current else None)
+        return
     if event['role']=='user' and order_enabled and not llm._pay_customer_claim(event['content']):
         fields0=flow.custom_details(event['content'],rates(),flow.details(event['content']))
         previous=rows("SELECT id FROM orders WHERE conn_id=? AND chat_id=? AND (studio_closed=1 OR status IN ('work','ready','done','cancelled') OR studio_legacy=1) ORDER BY id DESC LIMIT 1",(cid,str(chat)))
@@ -390,6 +414,10 @@ async def process_event(event):
     fields={}
     if event['role']=='user':
         fields=flow.custom_details(event['content'],rates(),flow.details(event['content']))
+        fields['_reply_lang']=chat_language(cid,chat,event['content'])
+        if current and not current[0].get('rate_code') and not fields.get('service') and not studio.exact_yes(event['content']):
+            saved=flow.custom_details(current[0].get('service',''),rates(),flow.details(current[0].get('service','')))
+            if saved.get('service'): fields['service']=saved['service']
         fields['payment_claim']=llm._pay_customer_claim(event['content'])
         if order_enabled and not studio.exact_yes(event['content']): fields=await enrich(event,fields,current[0] if current else None)
         if not fields.get('service'): fields['unknown_service']=fields.get('unknown_service') or flow.unknown_service(event['content'])
@@ -403,7 +431,7 @@ async def process_event(event):
                     c.execute('INSERT OR IGNORE INTO rate_requests(name,sample,created) VALUES(?,?,?)',(flow.norm(unknown),event['content'][:350],int(time.time())))
                     c.execute('INSERT OR IGNORE INTO unknown_rate_events VALUES(?)',(event['id'],))
                     oid=c.execute("INSERT INTO orders(conn_id,chat_id,source_id,customer,service,topic,quantity,unit,unit_price,total,language,deadline,notes,evidence,status,paid,created,notified) VALUES(?,?,?,?,?,?,?,'dona',0,0,?,?,?,'','negotiating',0,?,0)",(cid,str(chat),event['id'],name,unknown,fields.get('topic') or 'Mavzu aniqlashtirilmoqda',fields.get('quantity') or 0,fields.get('language') or '',fields.get('deadline') or '',event['content'][:2000],int(time.time()))).lastrowid
-                    studio.hold(c,dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone()),'Noma’lum xizmat; narx va rozilikni egasi aniqlaydi')
+                    c.execute('UPDATE orders SET studio_reason=?,customer_lang=? WHERE id=?',('Noma’lum xizmat; tarifni egasi belgilaydi',fields['_reply_lang'],oid))
                     c.execute('INSERT OR IGNORE INTO order_events VALUES(?,?)',(event['id'],int(time.time())))
                 return
 
@@ -413,7 +441,7 @@ async def process_event(event):
         if oid and event['role']=='user':
             q=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
             if q['status']=='negotiating' and q.get('rate_code') and q['quantity'] and not q.get('quote_id') and q.get('quote_text'):
-                c.execute('UPDATE orders SET quote_text=? WHERE id=?',(flow.quote(q,q['customer_lang'] or flow.language(event['content'])),oid))
+                c.execute('UPDATE orders SET quote_text=?,customer_lang=? WHERE id=?',(flow.quote(q,chat_language(cid,chat,event['content'])),chat_language(cid,chat,event['content']),oid))
         studio.observe(c,event,current[0] if current else None,oid)
         if oid and event['role']=='user':
             o=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
@@ -457,42 +485,63 @@ def missing_order_question(o,lang):
     return ' '.join(out)
 
 def chat_language(conn_id,chat_id,text):
-    if not text.startswith('['): return flow.language(text)
-    recent=rows("SELECT content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL AND content NOT LIKE '[%' ORDER BY id DESC LIMIT 6",(conn_id,chat_id),settings.db_path)
-    return next((flow.language(r['content']) for r in recent if r['content'].strip()),'qqc')
+    recent=rows("SELECT role,content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL AND role='user' AND content NOT LIKE '[%' ORDER BY id DESC LIMIT 8",(conn_id,chat_id),settings.db_path)[::-1]
+    media=customer_media.decode(text)
+    return rl.choose(media.get('caption','') if media else text,recent)
 
 async def order_reply(conn_id,chat_id,text):
     """Run before chat generation, while existing owner/approval guards still apply."""
-    if llm._pay_customer_claim(text): return llm._pay_pending_reply(text)
+    if llm._pay_customer_claim(text) and not customer_media.decode(text): return rl.payment(chat_language(conn_id,chat_id,text))
     if meta('auto_orders')=='off' or rows("SELECT 1 FROM customer_inbox WHERE chat_id=? AND status='excluded'",(str(chat_id),)): return None
     async with FLOW_LOCK:
         cursor=baseline()
         # Process any unsent event in this chat first; worker replays safely after restart.
         events=rows(EVENT_SELECT+' WHERE m.id>? AND m.conn_id=? AND m.chat_id=? ORDER BY m.id',(cursor,conn_id,chat_id),settings.db_path)
         for e in events: await process_event(e)
-        if guard.is_revision(text) or guard.is_status_question(text): return handlers.contact_owner_reply(text,chat_language(conn_id,chat_id,text))
+        if not customer_media.decode(text) and (guard.is_revision(text) or guard.is_status_question(text)): return handlers.contact_owner_reply(text,chat_language(conn_id,chat_id,text))
         active=rows("SELECT o.* FROM orders o JOIN studio_jobs j ON o.id=j.order_id WHERE o.conn_id=? AND o.chat_id=? AND o.status IN ('work','ready') AND j.state IN ('queued','running','ready') ORDER BY j.id DESC LIMIT 1",(conn_id,str(chat_id)))
         if active:
             last=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',(conn_id,chat_id),settings.db_path)
             o=active[0]
-            if last and last[0]['role']=='user' and o['studio_consent']==f"customer:{last[0]['id']}" and last[0]['content']==text: return {'uz':'Buyurtmangiz qabul qilindi. Tayyorlash navbatiga qo‘yildi.','uzc':'Буюртмангиз қабул қилинди. Тайёрлаш навбатига қўйилди.','qq':'Buyırtpańız qabıl etildi, tayarlaw ushın náwbetke qoyıldı.','qqc':'Буйыртпаңыз қабыл етилди, таярлаў ушын нәўбетке қойылды.','ru':'Заказ принят и поставлен в очередь на подготовку.'}[o['customer_lang'] or flow.language(text)]
+            if last and last[0]['role']=='user' and o['studio_consent']==f"customer:{last[0]['id']}" and last[0]['content']==text: return {'uz':'Buyurtmangiz qabul qilindi. Tayyorlash navbatiga qo‘yildi.','uzc':'Буюртмангиз қабул қилинди. Тайёрлаш навбатига қўйилди.','qq':'Buyırtpańız qabıl etildi, tayarlaw ushın náwbetke qoyıldı.','qqc':'Буйыртпаңыз қабыл етилди, таярлаў ушын нәўбетке қойылды.','ru':'Заказ принят и поставлен в очередь на подготовку.'}[chat_language(conn_id,chat_id,text)]
             # Other messages (status inquiries, greetings, new orders) continue normally.
         current=rows("SELECT * FROM orders WHERE conn_id=? AND chat_id=? AND status IN ('negotiating','new') AND COALESCE(studio_legacy,0)=0 AND COALESCE(studio_closed,0)=0 AND COALESCE(studio_hold,0)=0 ORDER BY id DESC LIMIT 1",(conn_id,str(chat_id)))
         last=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',(conn_id,chat_id),settings.db_path)
         if not last or last[0]['role']!='user' or last[0]['content']!=text: return None
         known=flow.custom_details(text,rates(),flow.details(text))
         if rows('SELECT 1 FROM unknown_rate_events WHERE message_id=?',(last[0]['id'],)) or (not known.get('service') and flow.unknown_service(text) and (not current or current[0]['status']!='negotiating')):
-            return handlers.contact_owner_reply(text)
+            lang=chat_language(conn_id,chat_id,text)
+            missing=missing_order_question(current[0],lang) if current else ''
+            return ('Бул хызметтиң баҳасын анықлаў керек. ' if lang=='qqc' else 'Bul xızmettiń bahasın anıqlaw kerek. ')+missing
         if text.startswith('['):
             lang=chat_language(conn_id,chat_id,text)
-            return {'qqc':'Сүўретти алдым. Қандай жумыс керек? Темасын, неше бет яки слайд кереклигин жазың.','qq':'Súwretti aldım. Qanday jumıs kerek? Temasın, neshe bet yamasa slayd kerekligin jazıń.','uz':'Rasmni oldim. Qanday xizmat kerak? Mavzu va bet yoki slayd sonini yozing.','uzc':'Расмни олдим. Қандай хизмат керак? Мавзу ва бет ёки слайд сонини ёзинг.','ru':'Фото получено. Уточните вид работы, тему и количество страниц или слайдов.'}[lang]
+            data=customer_media.decode(text) or {}
+            category=data.get('category','unclear')
+            if rows("SELECT 1 FROM studio_manual_requests WHERE last_message_id=? AND state='open'",(last[0]['id'],)) and category=='task':
+                return ('Сүўретти көрдим. Бул тапсырманы Бердимурат тексерип шығады.' if lang=='qqc' else 'Súwretti kórdim. Bul tapsırmanı Berdimurat tekserip shıǵadı.')
+            if category=='task' and current:
+                o=current[0]; missing=missing_order_question(o,lang)
+                if not o.get('rate_code'):
+                    service_question='Қандай жумыс керек (реферат, презентация ямаса басқа жумыс)?' if lang=='qqc' else 'Qanday jumıs kerek (referat, prezentaciya yamasa basqa jumıs)?'
+                    if data.get('service'): service_question='Бул хызметтиң баҳасын анықлаў керек.' if lang=='qqc' else 'Bul xızmettiń bahasın anıqlaw kerek.'
+                    return rl.media_question(lang,category,service_question+' '+missing)
+                if not missing and o.get('quote_text'):
+                    # The quote must exactly match the text recorded after sending.
+                    q=flow.quote(o,lang); write('UPDATE orders SET quote_text=?,customer_lang=? WHERE id=?',(q,lang,o['id'])); return q
+                return rl.media_question(lang,category,missing)
+            return rl.media_question(lang,category)
         if not current: return handlers.contact_owner_reply(text,chat_language(conn_id,chat_id,text)) if studio.exact_yes(text) else None
-        o=current[0]; lang=o['customer_lang'] or flow.language(text)
+        o=current[0]; lang=chat_language(conn_id,chat_id,text)
+        if o['status']=='negotiating' and not o.get('quote_id') and o.get('rate_code') and o.get('quantity'):
+            q=flow.quote(o,lang); write('UPDATE orders SET quote_text=?,customer_lang=? WHERE id=?',(q,lang,o['id'])); o['quote_text']=q
         if o['status']=='new' and o['confirmed_id']==last[0]['id']:
             ack=flow.LABELS[lang][2]
             if o['topic']=='Mavzu aniqlashtirilmoqda':
                 ack+=' '+{'uz':'Mavzu va qo‘shimcha talablarni yuboring.','qq':'Temasın hám qosımsha talaplarıńızdı jiberiń.','qqc':'Темасын ҳәм қосымша талапларыңызды жибериң.','uzc':'Мавзу ва қўшимча талабларни юборинг.','ru':'Пришлите тему и дополнительные требования.'}[lang]
             return ack
+        if o['status']=='negotiating' and not o.get('rate_code'):
+            missing=missing_order_question(o,lang)
+            return ('Бул хызметтиң баҳасын анықлаў керек. ' if lang=='qqc' else 'Bul xızmettiń bahasın anıqlaw kerek. ')+missing
         if o['status']=='negotiating' and not o.get('quantity') and not flow.re.search(flow.REFUSAL,flow.norm(text)): return missing_order_question(o,lang)
         if o['status']=='negotiating' and studio.exact_yes(text) and o.get('quote_text'):
             # If the preceding quote was not durably recorded, ask for fresh consent, never spend on guesswork.
@@ -564,7 +613,7 @@ async def run():
         # Never replay pre-upgrade conversations as fresh work.
         cutoff=rows('SELECT COALESCE(MAX(id),0) AS n FROM messages',path=settings.db_path)[0]['n']
         setmeta('v82_message_cutoff',cutoff); setmeta('order_v5_cursor',max(cutoff,baseline())); setmeta('v82_setup_done','1')
-    log.info('Student Kerek V8.4: quotes, archive and owner start')
+    log.info('Student Kerek V8.5: attachment vision and Karakalpak-only chat')
     handlers.load_system_prompt=price_prompt; handlers.order_reply_hook=order_reply
     server=uvicorn.Server(uvicorn.Config(app,host='0.0.0.0',port=int(os.environ.get('PORT','8080')),access_log=False,log_level='warning'))
     # Let the existing bot manage shutdown signals.

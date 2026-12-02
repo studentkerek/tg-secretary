@@ -44,7 +44,7 @@ def details(text):
     # Prefer specific services above generic metod, and avoid multiple unrelated services.
     if 'guide' in codes or 'lesson' in codes: codes=[c for c in codes if c!='metod']
     code=codes[0] if len(codes)==1 else None
-    special=bool(re.search(r'matematik|математик|qaraqalpaq\s+til|qoraqalpoq\s+til|қарақалпақ\s+тил|каракалпак\s+тил',v))
+    special=bool(re.search(r'matematik|математик|(?:qaraqalpaq|qoraqalpoq)\s+tili?\b|(?:қарақалпақ|каракалпак)\s+тили?\b',v))
     if code=='ppt':
         if re.search(r'murakkab|qıyın|qiyin|сложн\w*|күрдели',v): code='ppt_complex'
         elif special: code='ppt_special'
@@ -148,7 +148,7 @@ def requirement_changes(text):
     return found
 
 UNKNOWN_PATTERNS = [
-    ('Diplom ishi',r"diplom|диплом"),('Biznes reja',r"biznes\s+reja|бизнес[ -]план|бизнес\s+реже"),
+    ('Mustaqil ish',r"mustaqil\s+ish|[óo]z\s+betin(?:she|che)|[өо]з\s+бетинше|мустақил\s+иш|самостоятельн\w*\s+работ"),('Diplom ishi',r"diplom|диплом"),('Biznes reja',r"biznes\s+reja|бизнес[ -]план|бизнес\s+реже"),
     ('Loyiha',r"loyiha|joybar|joybarı|жойбар|лойиҳа|проект|proyekt|proekt|project"),
     ('Laboratoriya ishi',r"laboratoriya|лаборатор\w*"),('Amaliy ish',r"amaliy\s+ish|ámeliy\s+jumıs|амелий\s+жумыс|практическ\w*\s+работ"),
     ('Dastur',r"dastur|programma|программа|дастур"),('Veb sayt',r"veb\s*sayt|web\s*site|веб[ -]?сайт|сайт"),
@@ -170,7 +170,7 @@ def custom_details(text, rates, fields=None):
     matches=[]
     for r in rates:
         if not r['code'].startswith('custom_'): continue
-        for a in [r['name'],*(r.get('aliases') or '').split(',')]:
+        for a in [r['name'],*(r.get('aliases') or '').split(','),*(['óz betinshe','oz betinshe','өз бетинше','оз бетинше','mustaqil ish','мустақил иш'] if re.search(r'mustaqil|betinshe|бетинше|мустақил',norm(r['name'])) else [])]:
             a=norm(a)
             if a and re.search(r'(?<!\w)'+re.escape(a)+r'(?!\w)',v):
                 matches.append(r); break
@@ -281,7 +281,7 @@ def process(c,event,fields,customer):
         elif explicit and (not o or (o['status']=='new' and (service!=o['rate_code'] or (qty and qty!=o['quantity']) or (f.get('topic') and o['topic']!='Mavzu aniqlashtirilmoqda' and f['topic']!=o['topic'])))) and not f.get('payment_claim') and not re.search(REFUSAL,norm(text)):
             rate=c.execute('SELECT * FROM rates WHERE code=?',(service,)).fetchone()
             if rate:
-                r=dict(rate); qty=qty or 0; oid=c.execute("INSERT INTO orders(conn_id,chat_id,source_id,customer,service,topic,quantity,unit,unit_price,total,language,deadline,notes,evidence,status,paid,created,notified,rate_code,updated,customer_lang) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'negotiating',0,?,1,?,?,?)",(cid,chat,mid,customer[:180],r['name'],f.get('topic') or 'Mavzu aniqlashtirilmoqda',qty,r['unit'],r['price'],qty*r['price'],f.get('language',''),f.get('deadline',''),f.get('notes',''),'',now,service,now,language(text))).lastrowid
+                r=dict(rate); qty=qty or 0; oid=c.execute("INSERT INTO orders(conn_id,chat_id,source_id,customer,service,topic,quantity,unit,unit_price,total,language,deadline,notes,evidence,status,paid,created,notified,rate_code,updated,customer_lang) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'negotiating',0,?,1,?,?,?)",(cid,chat,mid,customer[:180],r['name'],f.get('topic') or 'Mavzu aniqlashtirilmoqda',qty,r['unit'],r['price'],qty*r['price'],f.get('language',''),f.get('deadline',''),f.get('notes',''),'',now,service,now,f.get('_reply_lang') or language(text))).lastrowid
                 o=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
                 previous_keys=set(); new_keys={k for k,v in changes.items() if v}; changed=bool(new_keys)
         elif o and o['status']=='negotiating':
@@ -292,7 +292,7 @@ def process(c,event,fields,customer):
                     c.execute("UPDATE orders SET status='cancelled' WHERE id=?",(oid,)); o['status']='cancelled'
             if o['status']=='negotiating' and ((service and service!=o['rate_code']) or (qty and qty!=o['quantity'])):
                 r=c.execute('SELECT * FROM rates WHERE code=?',(service or o['rate_code'],)).fetchone(); n=qty or o['quantity']
-                if r and type(n) is int and 1<=n<=10000:
+                if r and type(n) is int and 0<=n<=10000:
                     c.execute('UPDATE orders SET rate_code=?,service=?,quantity=?,unit=?,unit_price=?,total=?,quote_id=NULL,quote_text=NULL,updated=? WHERE id=?',(r['code'],r['name'],n,r['unit'],r['price'],n*r['price'],now,oid))
                     o=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
         if o:

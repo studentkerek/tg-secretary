@@ -8,7 +8,7 @@ from telegram.constants import ChatAction
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
-from . import db, innercircle, llm
+from . import db, innercircle, llm, customer_media, reply_language as rl
 from . import memory as memory_module
 from . import voice as voice_module
 from .config import settings
@@ -17,8 +17,11 @@ from .prompts import load_system_prompt
 log = logging.getLogger(__name__)
 
 def contact_owner_reply(text,lang=None):
-    from .order_flow import language
-    return {'uz':'Iltimos, bu masala bo‘yicha Berdimurat bilan bog‘laning.','uzc':'Илтимос, бу масала бўйича Бердимурат билан боғланинг.','qq':'Bul másele boyınsha Berdimurat penen baylanısıń.','qqc':'Бул мәселе бойынша Бердимурат пенен байланысың.','ru':'Пожалуйста, свяжитесь с Бердимуратом по этому вопросу.'}[lang or language(text)]
+    return rl.owner(lang if lang in ('qq','qqc') else rl.choose(text))
+
+_ingest_locks = {}
+def _ingest_lock(cid,chat):
+    return _ingest_locks.setdefault((cid,chat),asyncio.Lock())
 
 order_reply_hook = None  # set only by the Mini App entrypoint
 
@@ -430,10 +433,12 @@ async def _handle_inbound_text(
     chat_id: int,
     text_content: str,
     gen: int | None = None,
+    received_at: float | None = None,
 ) -> None:
     """Shared inbound text pipeline. Caller has already inserted the user-role row.
     `gen` lets the voice path claim its burst slot at arrival, before transcription."""
-    arrived_at = int(time.time())
+    started_at=time.time() if received_at is None else received_at
+    arrived_at=int(started_at)
     if gen is None:
         gen = _bump_gen(conn_id, chat_id)
 
@@ -479,7 +484,7 @@ async def _handle_inbound_text(
             "delaying auto-reply for chat %s by %ds (away_mode=%s)",
             chat_id, delay, away_mode,
         )
-        await asyncio.sleep(delay)
+        await asyncio.sleep(max(0,delay-(time.time()-started_at)))
         if await db.owner_active_since(
             conn_id=conn_id, chat_id=chat_id, since_ts=arrived_at
         ):
@@ -526,12 +531,11 @@ async def _handle_inbound_text(
     summary_row = await db.get_summary(conn_id=conn_id, chat_id=chat_id)
     summary_text = summary_row["summary"] if summary_row else None
 
-    from .order_flow import language as detect_language
-    fallback_lang=detect_language(text_content)
-    if text_content.startswith('['):
-        fallback_lang=next((detect_language(h['content']) for h in reversed(history) if h.get('content') and not h['content'].startswith('[')), 'qqc')
-    order_answer = None
-    if order_reply_hook is not None and relationship not in ("family", "partner", "close", "innercircle", "friend", "bff", "gf", "work", "close_friend"):
+    media_data=customer_media.decode(text_content)
+    fallback_lang=rl.choose(media_data.get("caption", "") if media_data else text_content,history)
+    system_prompt+=rl.instruction(fallback_lang)
+    order_answer = rl.payment(fallback_lang) if not media_data and llm._pay_customer_claim(text_content) else None
+    if order_answer is None and order_reply_hook is not None and relationship not in ("family", "partner", "close", "innercircle", "friend", "bff", "gf", "work", "close_friend"):
         try:
             order_answer = await asyncio.wait_for(order_reply_hook(conn_id, chat_id, text_content),timeout=8)
             if order_answer == "":
@@ -540,7 +544,8 @@ async def _handle_inbound_text(
             log.exception("Order processing failed; using fallback")
             order_answer = contact_owner_reply(text_content,fallback_lang)
     if order_answer is None and text_content.startswith("["):
-        order_answer = contact_owner_reply(text_content,fallback_lang)
+        data=customer_media.decode(text_content) or {}
+        order_answer=rl.media_question(fallback_lang,data.get("category","unclear"))
     if order_answer is None and await _credit_exhausted():
         log.info("chat %s: credit limit reached, no reply", chat_id)
         if await _credit_notice_due():
@@ -580,8 +585,11 @@ async def _handle_inbound_text(
     if not reply_text or not reply_text.strip() or reply_text.strip().strip("`").strip().upper() in ("NO_REPLY","NO REPLY"):
         reply_text = contact_owner_reply(text_content,fallback_lang)
     if escalate and not approval_mode and order_answer is None:
+        # Personal sensitivity gate remains, but does not turn all normal messages into handoffs.
         reply_text = contact_owner_reply(text_content,fallback_lang)
         needs_approval = False
+    if order_answer is None and rl.wrong(reply_text,fallback_lang):
+        reply_text=rl.payment(fallback_lang) if llm._pay_customer_claim(text_content) else rl.clarify(fallback_lang)
 
     if _superseded(conn_id, chat_id, gen):
         log.info("chat %s: newer message arrived during LLM call — dropping draft", chat_id)
@@ -684,15 +692,11 @@ async def on_business_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
 
     await _capture_profile(conn_id, chat_id, msg)
 
-    await db.append_message(
-        conn_id=conn_id,
-        chat_id=chat_id,
-        role="user",
-        content=msg.text,
-        tg_message_id=msg.message_id,
-    )
-
-    await _handle_inbound_text(ctx, msg, conn_id, chat_id, msg.text)
+    received_at=time.time()
+    gen=_bump_gen(conn_id,chat_id)
+    async with _ingest_lock(conn_id,chat_id):
+        await db.append_message(conn_id=conn_id,chat_id=chat_id,role="user",content=msg.text,tg_message_id=msg.message_id)
+    await _handle_inbound_text(ctx, msg, conn_id, chat_id, msg.text,gen=gen,received_at=received_at)
 
 
 async def on_business_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -849,19 +853,24 @@ async def on_business_non_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
 
     await _capture_profile(conn_id, chat_id, msg)
 
-    await db.append_message(
-        conn_id=conn_id, chat_id=chat_id, role="user",
-        content=f"[{kind}]", tg_message_id=msg.message_id,
-    )
-
-    override = await db.get_override(conn_id=conn_id, chat_id=chat_id)
-    contact_name = (override.get("nickname") if override else None) or _contact_name(msg)
-
-    await _notify_owner(
-        ctx, owner_chat_id,
-        f"\U0001f4e9 {contact_name} sent a {kind} — please review.",
-    )
-    await _handle_inbound_text(ctx,msg,conn_id,chat_id,f"[{kind}]")
+    received_at=time.time()
+    gen=_bump_gen(conn_id,chat_id)
+    async with _ingest_lock(conn_id,chat_id):
+        history=await db.load_history(conn_id=conn_id,chat_id=chat_id,limit=16)
+        caption=getattr(msg,'caption',None) or ''
+        override=await db.get_override(conn_id=conn_id,chat_id=chat_id)
+        private=(override or {}).get('relationship') in ('family','partner','close','innercircle','friend','bff','gf','work','close_friend')
+        blocked=await _reply_blocked(conn_id,chat_id,int(time.time()))
+        if kind in ('photo','document') and not private and not blocked and not llm._pay_customer_claim(caption):
+            try: data=await asyncio.wait_for(customer_media.analyze(ctx.bot,msg,history),timeout=27)
+            except asyncio.TimeoutError: data={"category":"unclear","caption":caption[:1200],"kind":kind,"error":"timeout"}
+        else:
+            data={'category':'receipt' if llm._pay_customer_claim(caption) else 'unclear','caption':caption[:1200],'kind':kind,'visible_text':''}
+        text=customer_media.encode(data)
+        await db.append_message(conn_id=conn_id,chat_id=chat_id,role='user',content=text,tg_message_id=msg.message_id)
+    if data.get('category')!='task':
+        await _notify_owner(ctx,owner_chat_id,f'{_contact_name(msg)}: {kind} — manual review.')
+    await _handle_inbound_text(ctx,msg,conn_id,chat_id,text,gen=gen,received_at=received_at)
 
 
 async def on_business_edited(update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:

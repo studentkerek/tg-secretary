@@ -6,7 +6,13 @@ from . import order_flow as flow
 REVISION = re.compile(r"xato|hato|qate|qáte|қәте|кате|хато|ҳато|ошиб|опечат|исправ|передел|доработ|коррек|поправ|редакт|t[uú]zet|t[uú]w[ıi]?r[ıi]?la|t[uú]wr[ıi]la|t[uú]wrla|t[oó]g['‘]?r[il]+a|to'g'ril|togirla|to'g'irla|tog'rila|tahrirla|түзет|тузет|туўырла|туўрыла|тууырла|туырла|дурысла|дұрысла|тўғ[ир]+ла|туг[ир]+ла|қайта\s+исле|qayta\s+is(h)?la|qayta\s+isle|qayta\s+qil|переработ|avvalgi|oldingi|ald[ıi]n[ǵg]ı|алдынғы|алдынги|кешеги|kechagi|keshegi|keşegi|предыдущ|прошл[ыо]|ранее|стар[ыо]|аввалги|олдинги|кечаги",re.I)
 NEW = re.compile(r"\b(?:yangi|yana\s+bitta|yana\s+bir|boshqa|ja[ńn]a|taza|таза|жаңа|жа[нң]а|жа[ңн]а|янги|бошқа|нов\w+|ещ[её]\s+один|друг\w+)\b",re.I)
 
-def is_revision(text): return bool(REVISION.search(flow.norm(text)))
+def is_revision(text):
+    v=flow.norm(text)
+    # "Like yesterday, for another student" is a new order, not a correction.
+    likeness=r"кешеги(?:дей|дегидей)|keshegi(?:dey|degi)|kechagi(?:dek|day)|как\s+вчера|алдынғыдай|aldınǵıday"
+    if re.search(likeness,v):
+        v=re.sub(likeness,'',v)
+    return bool(REVISION.search(v))
 def explicit_new(text,fields): return bool(NEW.search(flow.norm(text)) and fields.get('service') and fields.get('quantity') and not is_revision(text))
 
 def migrate(c):
