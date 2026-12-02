@@ -1,7 +1,7 @@
 """Durable, owner-controlled document drafting. No generated code is executed."""
 import asyncio, hashlib, json, os, re, time, logging
 from pathlib import Path
-from . import order_flow as flow
+from . import order_flow as flow, revision_guard as guard
 log=logging.getLogger(__name__)
 FIELDS=('service','topic','quantity','unit','total','language','notes','deadline','rate_code','extra_keys')
 
@@ -14,11 +14,22 @@ def exact_yes(text):
 
 def migrate(c):
     cols={r[1] for r in c.execute('PRAGMA table_info(orders)')}
-    for key,typ in [('studio_consent','TEXT'),('studio_hash','TEXT'),('studio_hold','INTEGER DEFAULT 0'),('studio_reason','TEXT'),('studio_attachment','INTEGER DEFAULT 0')]:
+    for key,typ in [('studio_consent','TEXT'),('studio_hash','TEXT'),('studio_hold','INTEGER DEFAULT 0'),('studio_reason','TEXT'),('studio_attachment','INTEGER DEFAULT 0'),('studio_closed','INTEGER DEFAULT 0'),('studio_legacy','INTEGER DEFAULT 0')]:
         if key not in cols: c.execute(f'ALTER TABLE orders ADD COLUMN {key} {typ}')
     c.execute('''CREATE TABLE IF NOT EXISTS studio_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, snapshot TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL, model TEXT NOT NULL, format TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, error TEXT DEFAULT '', file TEXT DEFAULT '', review TEXT DEFAULT '')''')
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS studio_active ON studio_jobs(order_id) WHERE state IN ('queued','running','ready')")
     c.execute("CREATE TABLE IF NOT EXISTS studio_holds(conn_id TEXT, chat_id TEXT, reason TEXT, PRIMARY KEY(conn_id,chat_id))")
+    guard.migrate(c)
+    # One-time migration: every pre-upgrade order must be reviewed manually.
+    if not c.execute("SELECT 1 FROM meta WHERE key='studio_v81_migrated'").fetchone():
+        c.execute("UPDATE orders SET studio_closed=1 WHERE status IN ('ready','done','cancelled')")
+        c.execute("UPDATE orders SET studio_legacy=1,studio_consent=NULL,studio_hash=NULL WHERE studio_closed=0")
+        c.execute("UPDATE studio_jobs SET state='cancelled',error='V8.1: eski buyurtma, egasi tekshiradi' WHERE state IN ('queued','running')")
+        c.execute("INSERT INTO meta VALUES('studio_v81_migrated','1')")
+    # Sticky flag: reopening the status dropdown cannot make a finished order billable again.
+    c.execute("""CREATE TRIGGER IF NOT EXISTS studio_close_order AFTER UPDATE OF status ON orders WHEN NEW.status IN ('ready','done','cancelled') BEGIN UPDATE orders SET studio_closed=1,studio_consent=NULL,studio_hash=NULL WHERE id=NEW.id; UPDATE studio_jobs SET state='cancelled',error='Buyurtma yopildi' WHERE order_id=NEW.id AND state IN ('queued','running'); END""")
+    c.execute("""CREATE TRIGGER IF NOT EXISTS studio_close_insert AFTER INSERT ON orders WHEN NEW.status IN ('ready','done','cancelled') BEGIN UPDATE orders SET studio_closed=1 WHERE id=NEW.id; END""")
+
 
 def hold(c,o,reason,attachment=False):
     c.execute("UPDATE orders SET studio_hold=1,studio_reason=?,studio_hash=NULL,studio_consent=NULL,studio_attachment=MAX(COALESCE(studio_attachment,0),?),notified=0 WHERE id=?",(reason,int(attachment),o['id']))
@@ -38,6 +49,8 @@ def kind(o):
     return 'docx'
 
 def eligible(o):
+    if o.get('studio_closed'): return 'Bu buyurtma avval yakunlangan yoki bekor qilingan. AI qayta ishlamaydi.'
+    if o.get('studio_legacy'): return 'Eski buyurtma: egasi mijoz roziligini qayta tekshirishi kerak.'
     if o.get('status') not in ('new','work'): return 'Buyurtma faol va tasdiqlangan bo‘lishi kerak.'
     if o.get('studio_hold'): return 'Suhbat egasiga topshirilgan. Avval rozilikni tasdiqlang.'
     if not o.get('studio_consent') or o.get('studio_hash')!=fingerprint(o): return 'Amaldagi talablar va narx uchun mijoz roziligi yo‘q.'
@@ -50,7 +63,8 @@ def enqueue(c,o,model,require_paid=False):
     reason=eligible(o)
     if require_paid and not o.get('paid'): reason='Avval to‘lovni shaxsan tasdiqlang.'
     if reason: raise ValueError(reason)
-    if c.execute("SELECT 1 FROM studio_jobs WHERE order_id=? AND state IN ('queued','running','ready')",(o['id'],)).fetchone(): raise ValueError('Bu buyurtmada faol AI vazifasi mavjud.')
+    if guard.pending(c,o.get('conn_id'),o.get('chat_id')): raise ValueError('Bu suhbatda qo‘lda ko‘riladigan so‘rov bor.')
+    if c.execute("SELECT 1 FROM studio_jobs WHERE order_id=?",(o['id'],)).fetchone(): raise ValueError('Bu buyurtma uchun AI avval ishga tushirilgan. Qayta ish avtomatik bajarilmaydi.')
     now=int(time.time()); snapshot={k:o.get(k) for k in FIELDS}; snapshot['id']=o['id']
     c.execute("INSERT INTO studio_jobs(order_id,snapshot,fingerprint,state,model,format,created,updated) VALUES(?,?,?,'queued',?,?,?,?)",(o['id'],json.dumps(snapshot,ensure_ascii=False),fingerprint(o),model,kind(o),now,now))
     c.execute("UPDATE orders SET status='work' WHERE id=?",(o['id'],))
@@ -60,7 +74,7 @@ def observe(c,event,before,oid):
     row=c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone(); o=dict(row)
     text=event['content']; mid=event['id']
     if o['status']=='cancelled': hold(c,o,'Mijoz bekor qildi'); return
-    if o.get('studio_hold'): return
+    if o.get('studio_hold') or o.get('studio_legacy') or o.get('studio_closed') or guard.is_revision(text): return
     if text.startswith('['): hold(c,o,'Mijoz biriktirma yubordi',True); return
     # Only an exact answer following a recorded quote can grant automatic execution.
     if o.get('confirmed_id')==mid and before and before.get('quote_id') and exact_yes(text):
@@ -151,6 +165,7 @@ async def worker(connect,meta,root,paused):
                 if job:
                     o=c.execute('SELECT * FROM orders WHERE id=?',(job['order_id'],)).fetchone(); o=dict(o) if o else {}
                     reason=eligible(o) if o else 'Buyurtma yo‘q'
+                    if o and guard.pending(c,o.get('conn_id'),o.get('chat_id')): reason='Qo‘lda ko‘riladigan so‘rov mavjud'
                     if reason or fingerprint(o)!=job['fingerprint'] or (meta('studio_require_paid')=='on' and not o.get('paid')):
                         c.execute("UPDATE studio_jobs SET state='cancelled',error=? WHERE id=?",(reason or 'Talab yoki to‘lov holati o‘zgardi',job['id'])); job=None
                     else: c.execute("UPDATE studio_jobs SET state='running',updated=? WHERE id=?",(int(time.time()),job['id']))
@@ -162,7 +177,7 @@ async def worker(connect,meta,root,paused):
                 if status!='completed': raise ValueError('AI javobi to‘liq emas; qayta ishlash uchun egasi qaror qiladi')
                 review=await asyncio.to_thread(render,json.loads(text),job['format'],path,target)
                 with connect() as c:
-                    c.execute('BEGIN IMMEDIATE'); o=dict(c.execute('SELECT * FROM orders WHERE id=?',(job['order_id'],)).fetchone()); state='ready' if not eligible(o) and fingerprint(o)==job['fingerprint'] and c.execute("SELECT 1 FROM studio_jobs WHERE id=? AND state='running'",(jid,)).fetchone() and (meta('studio_require_paid')!='on' or o.get('paid')) else 'cancelled'
+                    c.execute('BEGIN IMMEDIATE'); o=dict(c.execute('SELECT * FROM orders WHERE id=?',(job['order_id'],)).fetchone()); state='ready' if not eligible(o) and not guard.pending(c,o.get('conn_id'),o.get('chat_id')) and fingerprint(o)==job['fingerprint'] and c.execute("SELECT 1 FROM studio_jobs WHERE id=? AND state='running'",(jid,)).fetchone() and (meta('studio_require_paid')!='on' or o.get('paid')) else 'cancelled'
                     c.execute('UPDATE studio_jobs SET state=?,file=?,review=?,updated=? WHERE id=? AND state=\'running\'',(state,path.name if state=='ready' else '',review,int(time.time()),jid))
                     # Keep order in work until owner approves the actual file.
                     if state!='ready': path.unlink(missing_ok=True)

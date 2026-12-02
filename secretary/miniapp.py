@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 import httpx, uvicorn
 from .config import settings
-from . import db, handlers, llm, customer_inbox as inbox, ai_studio as studio
+from . import db, handlers, llm, customer_inbox as inbox, ai_studio as studio, revision_guard as guard
 from .__main__ import main as bot_main
 
 log = logging.getLogger('student_kerek')
@@ -87,7 +87,7 @@ async def health(): return {'ok':True}
 @app.get('/api/state',dependencies=[Depends(auth)])
 async def state():
     with connect() as c: price_settings=flow.policy(c)
-    return {'orders':rows('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),'studio_jobs':rows('SELECT id,order_id,state,model,format,input_tokens,output_tokens,error,review,created,updated FROM studio_jobs ORDER BY id DESC LIMIT 1000'),'rates':rates(),'customers':rows("SELECT * FROM customer_inbox ORDER BY last_seen DESC LIMIT 1000"),'rate_requests':rows('SELECT id,name,sample FROM rate_requests WHERE resolved=0 ORDER BY id DESC LIMIT 100'), 'settings':{'studio_configured':studio.configured(),'studio_model':studio.model_name(),'studio_auto':meta('studio_auto')=='on','studio_require_paid':meta('studio_require_paid')=='on','paused':await db.get_state_bool('paused'),'approval':await db.get_state_bool('approval_mode'),'delay':int(await db.get_state('delay_override') or settings.auto_reply_delay_seconds),'away':int(await db.get_state('away_delay_override') or settings.away_reply_delay_seconds),'auto_orders':meta('auto_orders')!='off', 'suggest_services':meta('suggest_services')!='off','customer_inbox':meta('customer_inbox')!='off','customer_alerts':meta('customer_alerts')!='off','folder_sync':meta('folder_sync')=='on','folder_name':meta('folder_name') or 'Mijozlar','folder_configured':bool(os.environ.get('TG_FOLDER_API_ID') and os.environ.get('TG_FOLDER_API_HASH') and os.environ.get('TG_FOLDER_SESSION')), 'folder_health':meta('folder_health') or '', **price_settings}}
+    return {'manual_requests':rows("SELECT * FROM studio_manual_requests WHERE state='open' ORDER BY updated DESC LIMIT 500"),'orders':rows('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),'studio_jobs':rows('SELECT id,order_id,state,model,format,input_tokens,output_tokens,error,review,created,updated FROM studio_jobs ORDER BY id DESC LIMIT 1000'),'rates':rates(),'customers':rows("SELECT * FROM customer_inbox ORDER BY last_seen DESC LIMIT 1000"),'rate_requests':rows('SELECT id,name,sample FROM rate_requests WHERE resolved=0 ORDER BY id DESC LIMIT 100'), 'settings':{'studio_configured':studio.configured(),'studio_model':studio.model_name(),'studio_auto':meta('studio_auto')=='on','studio_require_paid':meta('studio_require_paid')=='on','paused':await db.get_state_bool('paused'),'approval':await db.get_state_bool('approval_mode'),'delay':int(await db.get_state('delay_override') or settings.auto_reply_delay_seconds),'away':int(await db.get_state('away_delay_override') or settings.away_reply_delay_seconds),'auto_orders':meta('auto_orders')!='off', 'suggest_services':meta('suggest_services')!='off','customer_inbox':meta('customer_inbox')!='off','customer_alerts':meta('customer_alerts')!='off','folder_sync':meta('folder_sync')=='on','folder_name':meta('folder_name') or 'Mijozlar','folder_configured':bool(os.environ.get('TG_FOLDER_API_ID') and os.environ.get('TG_FOLDER_API_HASH') and os.environ.get('TG_FOLDER_SESSION')), 'folder_health':meta('folder_health') or '', **price_settings}}
 
 class CustomerChange(BaseModel):
     status:str=Field(pattern=r'^(new|seen|excluded)$')
@@ -154,7 +154,7 @@ async def order_change(oid:int, data:Change):
         for key,value in changes.items():
             c.execute(f'UPDATE orders SET {key}=? WHERE id=?',(value,oid))
         updated=dict(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
-        if studio.fingerprint(dict(old))!=studio.fingerprint(updated) or updated['status']=='cancelled':
+        if not old['studio_closed'] and (studio.fingerprint(dict(old))!=studio.fingerprint(updated) or updated['status']=='cancelled'):
             studio.hold(c,updated,'Egasi talablarni o‘zgartirdi yoki buyurtmani bekor qildi')
     return {'ok':True}
 
@@ -227,12 +227,14 @@ async def studio_action(oid:int,data:StudioAction):
         if not row: raise HTTPException(404)
         o=dict(row)
         if data.action=='consent':
+            if o.get('studio_closed') or guard.pending(c,o.get('conn_id'),o.get('chat_id')): raise HTTPException(409,'Eski ish yoki tuzatish: faqat qo‘lda ko‘riladi')
+            if c.execute('SELECT 1 FROM studio_jobs WHERE order_id=?',(oid,)).fetchone(): raise HTTPException(409,'Bu buyurtma uchun AI avval ishga tushirilgan')
             if o['status'] in ('cancelled','done','ready'): raise HTTPException(409,'Yakunlangan buyurtma')
             if not data.evidence.strip(): raise HTTPException(422,'Mijozning haqiqiy roziligini yozing')
             if not o['quantity'] or not o['total'] or not o['language'] or o['topic']=='Mavzu aniqlashtirilmoqda': raise HTTPException(422,'Avval mavzu, til, narx va miqdorni saqlang')
             if o.get('studio_attachment') and not data.attachment_reviewed: raise HTTPException(422,'Avval biriktirmani tekshiring')
             studio.release(c,o)
-            c.execute("UPDATE orders SET studio_consent=?,studio_hash=?,studio_attachment=0,evidence=?,status=CASE WHEN status='negotiating' THEN 'new' ELSE status END WHERE id=?",('owner:'+str(int(time.time())),studio.fingerprint(o),data.evidence.strip(),oid))
+            c.execute("UPDATE orders SET studio_consent=?,studio_hash=?,studio_attachment=0,studio_legacy=0,evidence=?,status=CASE WHEN status='negotiating' THEN 'new' ELSE status END WHERE id=?",('owner:'+str(int(time.time())),studio.fingerprint(o),data.evidence.strip(),oid))
         elif data.action=='start':
             if not studio.configured(): raise HTTPException(409,'OPENAI_API_KEY Railway’da sozlanmagan')
             try: studio.enqueue(c,o,studio.model_name(),meta('studio_require_paid')=='on')
@@ -243,6 +245,13 @@ async def studio_action(oid:int,data:StudioAction):
         elif data.action=='reviewed':
             if not c.execute("SELECT 1 FROM studio_jobs WHERE order_id=? AND state='ready'",(oid,)).fetchone() or o.get('studio_hold'): raise HTTPException(409,'Tekshirish uchun tayyor fayl yo‘q')
             c.execute("UPDATE orders SET status='ready' WHERE id=?",(oid,))
+    return {'ok':True}
+
+@app.post('/api/manual-requests/{rid}/resolve',dependencies=[Depends(auth)])
+async def resolve_manual(rid:int):
+    # Resolving a request resumes chat only; never sets consent or starts a job.
+    with connect() as c:
+        c.execute("UPDATE studio_manual_requests SET state='resolved' WHERE id=? AND state='open'",(rid,))
     return {'ok':True}
 
 # The price and the consent decision are produced by code, not by a second AI.
@@ -267,7 +276,9 @@ async def enrich(event, fields, active):
     # The local rules recognize standard extras; semantic extraction can handle paraphrases.
     if fields.get('service') and fields.get('quantity') and len(text.split())<=6: return fields
     # First use a short recent customer-only context for split requests (no model required).
-    recent=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND id<=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 8',(cid,chat,mid),settings.db_path)[::-1]
+    lower=active.get('source_id') if active else None
+    if not lower and fields.get('service'): lower=mid
+    recent=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND id<=? AND id>=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 8',(cid,chat,mid,lower or 0),settings.db_path)[::-1]
     if not active and fields.get('quantity') and not fields.get('service'):
         older='\n'.join(r['content'] for r in recent if r['role']=='user')
         parsed=flow.details(older)
@@ -322,6 +333,21 @@ async def process_event(event):
     p=profile[0] if profile else {}; name=' '.join(filter(None,[p.get('tg_first_name'),p.get('tg_last_name')])) or p.get('tg_username') or str(chat)
     if p.get('tg_username'): name+=' (@'+p['tg_username']+')'
     current=rows("SELECT * FROM orders WHERE conn_id=? AND chat_id=? AND status IN ('negotiating','new') ORDER BY id DESC LIMIT 1",(cid,str(chat)))
+    if event['role']=='user' and order_enabled and not llm._pay_customer_claim(event['content']):
+        fields0=flow.custom_details(event['content'],rates(),flow.details(event['content']))
+        previous=rows("SELECT id FROM orders WHERE conn_id=? AND chat_id=? AND (studio_closed=1 OR status IN ('work','ready','done','cancelled') OR studio_legacy=1) ORDER BY id DESC LIMIT 1",(cid,str(chat)))
+        cutoff=int(meta('studio_v81_history_cutoff') or 0)
+        historical=bool(cutoff and rows('SELECT 1 FROM messages WHERE conn_id=? AND chat_id=? AND id<=? LIMIT 1',(cid,chat,cutoff),settings.db_path))
+        reason=guard.decision(event['content'],fields0,current[0] if current else None,previous[0] if previous else None,historical)
+        with connect() as c:
+            pending=guard.pending(c,cid,chat)
+            if reason or pending:
+                oid=current[0]['id'] if current else previous[0]['id'] if previous else None
+                guard.record(c,event,name,reason or 'Egasi ko‘rib chiqayotgan suhbat',oid)
+                # Revoke any current consent; never alter completed orders or ready files.
+                if current: studio.hold(c,current[0],reason or 'Qo‘lda ko‘rib chiqilmoqda')
+                c.execute("UPDATE studio_jobs SET state='cancelled',error='Qo‘lda ko‘riladigan so‘rov' WHERE order_id IN (SELECT id FROM orders WHERE conn_id=? AND chat_id=?) AND state IN ('queued','running')",(cid,str(chat)))
+                return
     if rows('SELECT 1 FROM studio_holds WHERE conn_id=? AND chat_id=?',(cid,str(chat))):
         write('INSERT OR IGNORE INTO order_events VALUES(?,?)',(event['id'],int(time.time()))); return
     # Any new non-payment input after execution was queued requires human review.
@@ -382,7 +408,7 @@ def baseline():
 
 async def order_reply(conn_id,chat_id,text):
     """Run before chat generation, while existing owner/approval guards still apply."""
-    if rows('SELECT 1 FROM studio_holds WHERE conn_id=? AND chat_id=?',(conn_id,str(chat_id))): return ""
+    if rows("SELECT 1 FROM studio_manual_requests WHERE conn_id=? AND chat_id=? AND state='open'",(conn_id,str(chat_id))) or rows('SELECT 1 FROM studio_holds WHERE conn_id=? AND chat_id=?',(conn_id,str(chat_id))): return ""
     if llm._pay_customer_claim(text): return llm._pay_pending_reply(text)
     if meta('auto_orders')=='off' or rows("SELECT 1 FROM customer_inbox WHERE chat_id=? AND status='excluded'",(str(chat_id),)): return None
     async with FLOW_LOCK:
@@ -390,7 +416,7 @@ async def order_reply(conn_id,chat_id,text):
         # Process any unsent event in this chat first; worker replays safely after restart.
         events=rows(EVENT_SELECT+' WHERE m.id>? AND m.conn_id=? AND m.chat_id=? ORDER BY m.id',(cursor,conn_id,chat_id),settings.db_path)
         for e in events: await process_event(e)
-        if rows('SELECT 1 FROM studio_holds WHERE conn_id=? AND chat_id=?',(conn_id,str(chat_id))): return ""
+        if rows("SELECT 1 FROM studio_manual_requests WHERE conn_id=? AND chat_id=? AND state='open'",(conn_id,str(chat_id))) or rows('SELECT 1 FROM studio_holds WHERE conn_id=? AND chat_id=?',(conn_id,str(chat_id))): return ""
         active=rows("SELECT o.* FROM orders o JOIN studio_jobs j ON o.id=j.order_id WHERE o.conn_id=? AND o.chat_id=? AND o.status='work' AND j.state IN ('queued','running','ready') ORDER BY j.id DESC LIMIT 1",(conn_id,str(chat_id)))
         if active:
             last=rows('SELECT id,role,content FROM messages WHERE conn_id=? AND chat_id=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',(conn_id,chat_id),settings.db_path)
@@ -417,6 +443,12 @@ async def order_reply(conn_id,chat_id,text):
     return None
 
 async def notify():
+    for req in rows("SELECT * FROM studio_manual_requests WHERE state='open' AND notified=0 ORDER BY id LIMIT 10"):
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                response=await client.post(f'https://api.telegram.org/bot{settings.tg_bot_token}/sendMessage',json={'chat_id':settings.owner_user_id,'text':f"Qo‘lda ko‘riladigan so‘rov #{req['id']}\n{req['customer']}\n{req['reason']}\n{req['sample'][:1000]}\nTelegram ID: {req['chat_id']}"})
+            if response.is_success and response.json().get('ok'): write('UPDATE studio_manual_requests SET notified=1 WHERE id=? AND last_message_id=?',(req['id'],req['last_message_id']))
+        except Exception: log.warning('Manual request alert failed; retry later')
     if meta('customer_alerts')!='off':
         for lead in rows("SELECT * FROM customer_inbox WHERE notified=0 AND status='new' ORDER BY first_seen LIMIT 10"):
             try:
@@ -457,7 +489,11 @@ async def worker():
         await asyncio.sleep(2)
 
 async def run():
-    init(); await db.init_db(); baseline(); handlers.load_system_prompt=price_prompt; handlers.order_reply_hook=order_reply
+    init(); await db.init_db(); baseline()
+    if meta('studio_v81_history_cutoff') is None:
+        cutoff=rows('SELECT COALESCE(MAX(id),0) AS n FROM messages',path=settings.db_path)[0]['n']
+        setmeta('studio_v81_history_cutoff',cutoff); setmeta('order_v5_cursor',max(cutoff,baseline()))
+    handlers.load_system_prompt=price_prompt; handlers.order_reply_hook=order_reply
     server=uvicorn.Server(uvicorn.Config(app,host='0.0.0.0',port=int(os.environ.get('PORT','8080')),access_log=False,log_level='warning'))
     # Let the existing bot manage shutdown signals.
     import contextlib

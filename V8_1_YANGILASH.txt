@@ -1,0 +1,30 @@
+STUDENT KEREK V8.1 — eski buyurtmalar va tuzatishlar himoyasi
+
+UPDATE ZIP V7 yoki V8 loyihasi ustiga ochiladi (V8 yangilanishini ham o'z ichiga oladi).
+FULL ZIP — to'liq loyiha. Faqat bitta ZIP variantini ishlating.
+
+1. Railway persistent volume / SQLite ma'lumotlar bazasini zaxiralang. .env, tokenlar, bazani o'chirmang.
+2. ZIP'ni GitHub/Codespaces loyiha asosiy papkasiga yuklang.
+3. Terminal:
+   cd /workspaces/tg-secretary
+   git pull --ff-only origin main
+   ls *.zip
+   unzip -o Student_Kerek_V8_1_update.zip
+   rm Student_Kerek_V8_1_update.zip
+   git status
+   git add secretary/ai_studio.py secretary/revision_guard.py secretary/miniapp.py secretary/miniapp.html secretary/order_flow.py secretary/handlers.py tests/ai_studio_test.py tests/revision_guard_test.py .gitignore .env.example V8_YANGILASH.txt V8_1_YANGILASH.txt
+   git commit -m "Student Kerek V8.1 revision guard"
+   git push origin HEAD
+4. FULL bo'lsa unzip/rm buyruqlarida tg-secretary-V8.1-full.zip ishlating. Git status bilan barcha kerakli fayllarni tekshiring.
+5. V8_YANGILASH.txt dagi Railway variables va start command o'zgarishlari saqlanadi.
+6. Railway Deployments -> yangi deploy muvaffaqiyatli ishlaganini tekshiring. Mini App'ni qayta oching.
+
+QOIDALAR
+- ready, done, cancelled holatlari doimiy yopilgan hisoblanadi. Holatni qayta work qilish AI'ni ishga tushirmaydi.
+- Bir buyurtma uchun AI vazifasi avval yaratilgan bo'lsa, hatto failed/cancelled bo'lsa ham, avtomatik yoki oddiy start orqali qayta ishlamaydi. Egasi tekshirib, haqiqiy yangi ish uchun alohida buyurtma kiritadi.
+- Birinchi yangilanishda avvaldan mavjud ochiq buyurtmalardagi AI roziliklari bekor qilinadi, navbatdagi va running vazifalar bekor belgilanadi. Tayyor fayllar o'chirilmaydi. Eski ochiq buyurtma chindan ham yangi/bajarilmagan bo'lsa, egasi haqiqiy mijoz roziligini qayta kiritishi mumkin (avval AI vazifasi bo'lmagan bo'lsa).
+- Birinchi ishga tushishda xabarlar cursor'i mavjud so'nggi xabarga o'tadi: eski tarix/backlog qayta ishlanmaydi. Yangilanishdan oldin kelgan hali ko'rilmagan xabarlarni egasi qo'lda tekshirishi kerak.
+- Tuzatish, xato, eski ish haqidagi so'rovlar qo'lda ko'riladigan ro'yxatga tushadi. AI Studio va Buyurtmalar sahifalarida chiqadi; Telegram orqali egasiga xabar yuborishga urinadi. Botning avtomatik javobi va yangi AI bajarishi to'xtatiladi.
+- Eski mijozdan yangi buyurtma: masalan, “Yangi 15 bet referat kerak” kabi yangi ish ekanligi, xizmat va miqdor aniq bo'lsa, normal narx/rozilik jarayoni mumkin. Noaniq so'rovlar qo'lda ko'riladi. Ochilgan qo'lda so'rovni avval egasi ko'rib chiqishi kerak.
+- Tuzatish aniqlash konservativ so'z qoidalariga asoslangan: til, imlo, tarix mavjudligiga bog'liq. Barcha variantlarni mukammal ajratishi kafolatlanmaydi. Bazaga tushmagan va Telegram botiga yetkazilmagan eski suhbatni tizim bilmaydi. API so'rovi allaqachon jo'natilgan bo'lsa, uni bekor qilish oldingi xarajatni qaytarmaydi.
+- Telegram/Railway/pullik API jonli sinovi bajarilmagan. Offline test va sintaksis tekshiruvi bajarildi.
