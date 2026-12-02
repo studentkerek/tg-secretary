@@ -10,7 +10,7 @@ def norm(s):
 SERVICES=[('guide',r'metodik\s+qo.llanma|metodikalıq\s+qollanba|методик\w*\s+қолланба|методическ\w*\s+пособие'),('lesson',r'dars\s+ishlanma|sabaq\s+islenbe|сабақ\s+исленбе|дарс\s+ишланма|план\s+урока'),('retrain',r'qayta\s+tayyor|qayta\s+tayarla|қайта\s+таяр|переподготов'),('kurs',r'kurs|курс'),('referat',r'referat|реферат'),('ppt',r'prezent|presentation|slayd|слайд|презент'),('maqola',r'maqala|maqola|мақала|макала|статья|статью'),('tezis',r'tezis|тезис'),('crossword',r'kross|crossword|кросс'),('metod',r'metod|метод')]
 NEG=r"\b(?:yo'q|joq|жоқ|жок|йўқ|нет|не\s+(?:надо|начинайте|делайте)|bekor|бийкар|отмен\w*|qimmat|qımbat|қымбат|кымбат|дорого|arzon|arzan|арзан|скидк\w*|chegirma|biraq|biroq|lekin|бирақ|бирак|бірақ|но|однако|кут\w*|kuti\w*|подожд\w*|кейин|keyin)\b"
 REFUSAL=r"\b(?:yo'q|joq|жоқ|жок|йўқ|нет|не\s+(?:надо|начинайте|делайте)|bekor|бийкар|отмен\w*|qimmat|qımbat|қымбат|кымбат|дорого|arzon|arzan|арзан|скидк\w*|chegirma|подожд\w*)\b"
-YES=r"^(?:ha|xa|xo'p|hop|ho'p|xop|mayli|roziman|awa|áwa|aua|axa|aha|maqul|maqúl|аўа|ауа|ава|аха|мақул|ҳа|ха|хоп|майли|да|хорошо|согласен|согласна|ok|okay|ок|👍|👌|✅|ishlay\s*bering|ishlayvering|boshlayvering|isley\s+beri[nń]|ислей\s+бери[нң]|начинайте|делайте)(?=$|[\s,.!;:👍👌✅])"
+YES=r"^(?:(?:bo'ldi|boldi|bo'pti|boldı|болди|болды|бўлди|болды)\s*[,!.]?\s*(?:ishlay\s*bering|ishlayvering|isley\s+beri[nń]|ислей\s+бери[нң]|ишлай\s*беринг)|ha|xa|xo'p|hop|ho'p|xop|mayli|roziman|awa|áwa|aua|axa|aha|maqul|maqúl|аўа|ауа|ава|аха|мақул|ҳа|ха|хоп|майли|да|хорошо|согласен|согласна|ok|okay|ок|👍|👌|✅|ishlay\s*bering|ishlayvering|boshlayvering|isley\s+beri[nń]|ислей\s+бери[нң]|начинайте|делайте)(?=$|[\s,.!;:👍👌✅])"
 
 def affirmative(s):
     v=norm(s).strip(' .,!;:')
@@ -198,7 +198,9 @@ def process(c,event,fields,customer):
     """One atomic event, replay-safe. Returns order ID or None. Never changes paid."""
     mid=event['id']; cid=event['conn_id']; chat=str(event['chat_id']); text=event['content']
     if c.execute('SELECT 1 FROM order_events WHERE message_id=?',(mid,)).fetchone(): return None
-    current=c.execute("SELECT * FROM orders WHERE conn_id=? AND chat_id=? AND status IN ('negotiating','new') ORDER BY id DESC LIMIT 1",(cid,chat)).fetchone()
+    cols={r[1] for r in c.execute('PRAGMA table_info(orders)')}
+    active_filter=" AND COALESCE(studio_legacy,0)=0 AND COALESCE(studio_closed,0)=0 AND COALESCE(studio_hold,0)=0" if 'studio_legacy' in cols else ''
+    current=c.execute("SELECT * FROM orders WHERE conn_id=? AND chat_id=? AND status IN ('negotiating','new')"+active_filter+" ORDER BY id DESC LIMIT 1",(cid,chat)).fetchone()
     o=dict(current) if current else None; oid=o['id'] if o else None
     now=int(time.time()); f=fields or {}
     if event['role']=='assistant':

@@ -27,16 +27,16 @@ class Settings(BaseSettings):
 
     # Wait this many seconds after a friend's message before replying.
     # If you start typing in that window, your manually-sent reply cancels the bot.
-    auto_reply_delay_seconds: int = 30
+    auto_reply_delay_seconds: int = 15
 
     # Short delay used once "away mode" is detected in a chat
     # (you didn't preempt the bot's previous reply -> assumed away).
     # Resets to auto_reply_delay_seconds the moment you type manually in that chat.
-    away_reply_delay_seconds: int = 5
+    away_reply_delay_seconds: int = 15
 
     # If you sent anything (manually) in a chat within this many seconds,
     # the bot stays silent for that chat. Resets every time you type.
-    owner_active_cooldown_seconds: int = 600
+    owner_active_cooldown_seconds: int = 0
 
     voice_transcribe: bool = True
     whisper_model: str = "openai/whisper-large-v3"

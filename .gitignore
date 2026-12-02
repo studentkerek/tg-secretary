@@ -49,3 +49,6 @@ prompts/personas/*.txt
 
 # AI Studio private output files
 studio_files/
+
+# Private templates
+studio_templates/

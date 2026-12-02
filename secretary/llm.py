@@ -236,3 +236,20 @@ async def generate_reply(*args, **kwargs):
         return _pay_pending_reply(user_message)
     return result
 
+
+
+async def openai_chat_backup(system_prompt,history,user_message):
+    """Optional OpenAI backup for ordinary chat, never for order approval/extraction."""
+    import os, json, httpx
+    if os.getenv('CHAT_OPENAI_FALLBACK','off').lower() not in ('on','true','1'): return ''
+    key=os.getenv('OPENAI_API_KEY','').strip()
+    if not key: return ''
+    if _pay_customer_claim(user_message): return _pay_pending_reply(user_message)
+    model=os.getenv('CHAT_OPENAI_MODEL') or os.getenv('DOCUMENT_AI_MODEL','gpt-6.2-sol')
+    payload={'model':model,'instructions':system_prompt+'\nAnswer briefly in the customer language. Do not invent a price or payment confirmation. If unclear, direct them to Berdimurat.','input':json.dumps({'history':history[-8:],'message':user_message},ensure_ascii=False),'max_output_tokens':300,'store':False,'reasoning':{'effort':'low'}}
+    async with httpx.AsyncClient(timeout=7) as c:
+        r=await c.post('https://api.openai.com/v1/responses',headers={'Authorization':'Bearer '+key},json=payload)
+        if r.status_code!=200: raise RuntimeError('OpenAI backup HTTP '+str(r.status_code))
+    text=''.join(p.get('text','') for item in r.json().get('output',[]) if item.get('type')=='message' for p in item.get('content',[]) if p.get('type')=='output_text')
+    if _pay_unsafe_reply(text): return _pay_pending_reply(user_message)
+    return _clean_output(text)[:1500]

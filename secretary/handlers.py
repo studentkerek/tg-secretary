@@ -15,6 +15,11 @@ from .config import settings
 from .prompts import load_system_prompt
 
 log = logging.getLogger(__name__)
+
+def contact_owner_reply(text):
+    from .order_flow import language
+    return {'uz':'Iltimos, bu masala bo‘yicha Berdimurat bilan bog‘laning.','uzc':'Илтимос, бу масала бўйича Бердимурат билан боғланинг.','qq':'Bul másele boyınsha Berdimurat penen baylanısıń.','qqc':'Бул мәселе бойынша Бердимурат пенен байланысың.','ru':'Пожалуйста, свяжитесь с Бердимуратом по этому вопросу.'}[language(text)]
+
 order_reply_hook = None  # set only by the Mini App entrypoint
 
 
@@ -150,9 +155,11 @@ async def _keep_typing(ctx: ContextTypes.DEFAULT_TYPE, conn_id: str, chat_id: in
 async def _reply_blocked(conn_id: str, chat_id: int, now_ts: int) -> bool:
     """Global pause, per-chat pause, or quiet hours. Checked before any paid call."""
     if await db.get_state_bool("paused"):
+        log.info("GLOBAL_PAUSED chat=%s",chat_id)
         return True
     override = await db.get_override(conn_id=conn_id, chat_id=chat_id)
     if override and override.get("paused"):
+        log.info("CHAT_PAUSED chat=%s",chat_id)
         return True
     quiet_start = await db.get_state("quiet_start")
     quiet_end = await db.get_state("quiet_end")
@@ -445,7 +452,7 @@ async def _handle_inbound_text(
         "cooldown_override", settings.owner_active_cooldown_seconds
     )
     cooldown_since = arrived_at - cooldown_seconds
-    if await db.owner_active_since(
+    if cooldown_seconds > 0 and await db.owner_active_since(
         conn_id=conn_id, chat_id=chat_id, since_ts=cooldown_since
     ):
         log.info(
@@ -522,13 +529,14 @@ async def _handle_inbound_text(
     order_answer = None
     if order_reply_hook is not None and relationship not in ("family", "partner", "close", "innercircle", "friend", "bff", "gf", "work", "close_friend"):
         try:
-            order_answer = await order_reply_hook(conn_id, chat_id, text_content)
+            order_answer = await asyncio.wait_for(order_reply_hook(conn_id, chat_id, text_content),timeout=8)
             if order_answer == "":
-                # Explicit owner handoff, not a model failure.
-                return
+                order_answer = contact_owner_reply(text_content)
         except Exception:
-            log.exception("Order processing failed; no automatic reply sent")
-            return
+            log.exception("Order processing failed; using fallback")
+            order_answer = contact_owner_reply(text_content)
+    if order_answer is None and text_content.startswith("["):
+        order_answer = contact_owner_reply(text_content)
     if order_answer is None and await _credit_exhausted():
         log.info("chat %s: credit limit reached, no reply", chat_id)
         if await _credit_notice_due():
@@ -536,48 +544,38 @@ async def _handle_inbound_text(
                 ctx, owner_chat_id,
                 "Credit used up: no replies until you top up.\nاعتبارت تموم شده؛ تا شارژ دوباره، جوابی فرستاده نمی\u200cشه.",
             )
-        return
+        order_answer = contact_owner_reply(text_content)
 
     typing = (
         None if needs_approval
         else asyncio.create_task(_keep_typing(ctx, conn_id, chat_id))
     )
     try:
-        reply_text = order_answer if order_answer is not None else await llm.generate_reply(
+        reply_text = order_answer if order_answer is not None else await asyncio.wait_for(llm.generate_reply(
             system_prompt=system_prompt,
             history=history,
             user_message=text_content,
             summary=summary_text,
-        )
-    except Exception as e:  # noqa: BLE001
-        log.exception("LLM call failed")
-        if getattr(e, "status_code", None) == 402:
-            if await _credit_notice_due():
-                await _notify_owner(
-                    ctx, owner_chat_id,
-                    "Credit used up: no replies until you top up.\nاعتبارت تموم شده؛ تا شارژ دوباره، جوابی فرستاده نمی\u200cشه.",
-                )
-            return
-        await _notify_owner(
-            ctx,
-            owner_chat_id,
-            f"\U0001f4e9 From {contact_name} (chat {chat_id}): LLM call failed "
-            f"({type(e).__name__}) — no reply sent.",
-        )
-        return
+        ),timeout=12)
+    except Exception as e:
+        log.warning("LLM call failed (%s); using fallback",type(e).__name__)
+        reply_text = contact_owner_reply(text_content)
+        # Optional independent backup; disabled unless owner explicitly enables it.
+        if order_reply_hook is not None:
+            try:
+                backup = await asyncio.wait_for(llm.openai_chat_backup(system_prompt,history,text_content),timeout=8)
+                if backup: reply_text=backup
+            except Exception as err:
+                log.warning("Chat backup unavailable (%s)",type(err).__name__)
     finally:
         if typing is not None:
             typing.cancel()
 
-    # Empty-reply path
-    if reply_text is None or reply_text.strip() == "":
-        await _notify_owner(
-            ctx,
-            owner_chat_id,
-            f"\U0001f4e9 From {contact_name} (chat {chat_id}): LLM returned empty — no reply sent.",
-        )
-        await db.enqueue(conn_id=conn_id, chat_id=chat_id)
-        return
+    if not reply_text or not reply_text.strip() or reply_text.strip().strip("`").strip().upper() in ("NO_REPLY","NO REPLY"):
+        reply_text = contact_owner_reply(text_content)
+    if escalate and not approval_mode:
+        reply_text = contact_owner_reply(text_content)
+        needs_approval = False
 
     if _superseded(conn_id, chat_id, gen):
         log.info("chat %s: newer message arrived during LLM call — dropping draft", chat_id)
@@ -672,6 +670,7 @@ async def on_business_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         log.debug("owner-authored message in chat %s — cooldown reset", chat_id)
         return
 
+    log.info("BUSINESS_TEXT_RECEIVED chat=%s",chat_id)
     conn_row = await _connection(ctx, conn_id)
     if not conn_row or not conn_row["is_enabled"] or not conn_row["can_reply"]:
         log.info("connection %s not allowed to reply — skipping", conn_id)
@@ -742,7 +741,7 @@ async def on_business_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
         "cooldown_override", settings.owner_active_cooldown_seconds
     )
     cooldown_since = arrived_at - cooldown_seconds
-    if await db.owner_active_since(
+    if cooldown_seconds > 0 and await db.owner_active_since(
         conn_id=conn_id, chat_id=chat_id, since_ts=cooldown_since
     ):
         log.info("voice: within owner-active cooldown (%ds), skipping", cooldown_seconds)
@@ -767,8 +766,9 @@ async def on_business_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
         await _notify_owner(
             ctx, owner_chat_id,
             f"\U0001f4e9 From {contact_name} (chat {chat_id}) sent a voice "
-            f"({voice.duration}s) — transcription skipped, bot stayed silent.",
+            f"({voice.duration}s) — transcription skipped, please review.",
         )
+        await _handle_inbound_text(ctx,msg,conn_id,chat_id,"[voice]")
         return
 
     log.info("voice: downloading file_id=%s", voice.file_id)
@@ -787,8 +787,9 @@ async def on_business_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
         await _notify_owner(
             ctx, owner_chat_id,
             f"\U0001f4e9 From {contact_name} (chat {chat_id}) sent a voice — "
-            f"download failed, bot stayed silent.",
+            f"download failed, please review.",
         )
+        await _handle_inbound_text(ctx,msg,conn_id,chat_id,"[voice]")
         return
 
     transcript = await voice_module.transcribe(ogg_bytes)
@@ -800,8 +801,9 @@ async def on_business_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
         await _notify_owner(
             ctx, owner_chat_id,
             f"\U0001f4e9 From {contact_name} (chat {chat_id}) sent a voice — "
-            f"transcription failed, bot stayed silent.",
+            f"transcription failed, please review.",
         )
+        await _handle_inbound_text(ctx,msg,conn_id,chat_id,"[voice]")
         return
 
     text_content = f"[voice transcript] {transcript}"
@@ -814,7 +816,7 @@ async def on_business_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def on_business_non_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Photo/sticker/video/document/poll/animation: store placeholder + notify owner. Never reply."""
+    """Store attachment, notify owner and send a brief acknowledgment."""
     msg = update.business_message
     if msg is None:
         return
@@ -851,8 +853,9 @@ async def on_business_non_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
 
     await _notify_owner(
         ctx, owner_chat_id,
-        f"\U0001f4e9 {contact_name} sent a {kind} — bot stayed silent.",
+        f"\U0001f4e9 {contact_name} sent a {kind} — please review.",
     )
+    await _handle_inbound_text(ctx,msg,conn_id,chat_id,f"[{kind}]")
 
 
 async def on_business_edited(update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:

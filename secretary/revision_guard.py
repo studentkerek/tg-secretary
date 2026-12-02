@@ -11,19 +11,25 @@ def explicit_new(text,fields): return bool(NEW.search(flow.norm(text)) and field
 
 def migrate(c):
     c.execute('''CREATE TABLE IF NOT EXISTS studio_manual_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,conn_id TEXT NOT NULL,chat_id TEXT NOT NULL,order_id INTEGER,customer TEXT NOT NULL,reason TEXT NOT NULL,sample TEXT NOT NULL,last_message_id INTEGER NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,notified INTEGER DEFAULT 0,state TEXT DEFAULT 'open')''')
-    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS studio_manual_open ON studio_manual_requests(conn_id,chat_id) WHERE state='open'")
+    c.execute("DROP INDEX IF EXISTS studio_manual_open")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS studio_manual_open_order ON studio_manual_requests(conn_id,chat_id,COALESCE(order_id,0)) WHERE state='open'")
 
 def pending(c,cid,chat):
     return c.execute("SELECT 1 FROM studio_manual_requests WHERE conn_id=? AND chat_id=? AND state='open'",(cid,str(chat))).fetchone() is not None
 
 def record(c,event,name,reason,order_id=None):
     now=int(time.time()); cid=event['conn_id']; chat=str(event['chat_id']); mid=event['id']
-    c.execute("""INSERT INTO studio_manual_requests(conn_id,chat_id,order_id,customer,reason,sample,last_message_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(conn_id,chat_id) WHERE state='open' DO UPDATE SET sample=excluded.sample,last_message_id=excluded.last_message_id,updated=excluded.updated,notified=0 WHERE excluded.last_message_id>studio_manual_requests.last_message_id""",(cid,chat,order_id,name,reason,event['content'][:2000],mid,now,now))
+    c.execute("""INSERT INTO studio_manual_requests(conn_id,chat_id,order_id,customer,reason,sample,last_message_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(conn_id,chat_id,COALESCE(order_id,0)) WHERE state='open' DO UPDATE SET order_id=excluded.order_id,reason=excluded.reason,sample=excluded.sample,last_message_id=excluded.last_message_id,updated=excluded.updated,notified=0 WHERE excluded.last_message_id>studio_manual_requests.last_message_id""",(cid,chat,order_id,name,reason,event['content'][:2000],mid,now,now))
     c.execute('INSERT OR IGNORE INTO order_events VALUES(?,?)',(mid,now))
 
 def decision(text,fields,current=None,previous=None,historical=False):
     if is_revision(text): return 'Tuzatish yoki eski ish bo‘yicha so‘rov; faqat egasi ko‘rib chiqadi.'
-    if current and (current.get('studio_legacy') or current.get('studio_closed')): return 'Yangilanishdan oldingi buyurtma; egasi tekshirishi kerak.'
-    if not current and (previous or historical) and not explicit_new(text,fields):
-        return 'Oldingi suhbat/buyurtma. Yangi ish ekanligi aniq emas; egasi tekshiradi.'
     return ''
+
+
+def pending_order(c,order_id):
+    return c.execute("SELECT 1 FROM studio_manual_requests WHERE order_id=? AND state='open'",(order_id,)).fetchone() is not None
+
+
+def is_status_question(text):
+    return bool(re.search(r"\b(?:tayyormi|tayyormı|tayyarmi|tayınba|tayarma|taýarma|tayarma|tayyor\s+bo['‘]?ldimi|tayyor\s+boldimi|tayyor\s+bo['‘]?ldingizmi|тай[её]рми|таярма|таяр\s+болдыма|готов[оаы]?\s*\?|когда\s+будет\s+готов|qashan\s+tay[ay]r|qachon\s+tayyor)\b",flow.norm(text)))

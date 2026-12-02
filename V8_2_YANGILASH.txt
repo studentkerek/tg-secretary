@@ -1,0 +1,65 @@
+STUDENT KEREK V8.2 — avtomatik javob va AI Studio alohida
+
+1. Yangilash oldidan Railway volume va SQLite bazalarning zaxira nusxasini oling.
+2. FULL ZIP V8.1 ustiga ochiladi. Update ZIP faqat V8.1 ustiga ishlatiladi.
+   cd /workspaces/tg-secretary
+   git pull --ff-only origin main
+   unzip -o tg-secretary-V8.2-full.zip
+   rm tg-secretary-V8.2-full.zip
+   git status
+   # Maxfiy kalitlar, DB, mijoz fayllari yoki shablonlar gitga kirmasligini tekshiring.
+   git add .
+   git commit -m "Student Kerek V8.2 reply and templates"
+   git push origin HEAD
+
+Railway Start Command (V8.1 bilan bir xil):
+uv run --with 'python-docx>=1.1,<2' --with 'python-pptx>=1.0,<2' --with 'openpyxl>=3.1,<4' --with 'telethon>=1.40,<2' python -m secretary.miniapp
+
+Mavjud TG_BOT_TOKEN, OWNER_USER_ID, OPENROUTER_API_KEY, OPENROUTER_MODEL,
+OPENAI_API_KEY, DOCUMENT_AI_MODEL qiymatlarini saqlang. DB_PATH va Railway volume
+ulanishini o'zgartirmang. Shablonlar va tayyor fayllar DB_PATH yonidagi studio_templates
+va studio_files papkalarida saqlanadi. Volume bo'lmasa deployda yo'qolishi mumkin.
+
+V8.2 birinchi ishga tushishda: AI yordamchi ON, tasdiqlash OFF, delay/away 15 s,
+owner cooldown 0, quiet hours OFF, auto_orders ON, studio_auto ON, studio_require_paid OFF.
+Bu faqat bir marta qo'llanadi. Keyin sozlamalarni egasi boshqaradi.
+Avval mavjud va AI ishga tushirilmagan ochiq buyurtmalar legacy bo'lib qoladi;
+faqat qo'lda rozilik tasdiqlangandan keyin ishga tushirish mumkin.
+Yakunlangan yoki AI bir marta bajarilgan ishlar qayta avtomatik ishlanmaydi.
+Oldingi studio_holds chat bloki olib tashlanadi; aniq admin pause va Telegram
+ruxsatlari saqlanadi. Tuzatish so'rovi faqat shu buyurtma uchun qo'lda nazorat.
+Eski mijoz yangi xizmat so'rasa yangi buyurtma bo'lishi mumkin; oldingi qoralama
+va narxdan rozilik avtomatik ko'chirilmaydi. Aniq rozilik faqat amalda yuborilgan
+narx taklifidan so'ng; mavzu, til, miqdor va narx to'liq bo'lishi kerak.
+
+Noaniq so'rov yoki AI xatosida mijozga Berdimurat bilan bog'lanish xabari.
+15 soniya — admin uchun kutish vaqti; model, internet va Telegram yuborish vaqti qo'shiladi.
+Yangi xabarlar bir-biriga qo'shilishi mumkin; siz javob bersangiz bot takrorlamaydi.
+OpenRouter/Gemini javobi ishlamasa fallback bor. Ixtiyoriy Railway variable:
+CHAT_OPENAI_FALLBACK=on (faqat xato bo'lsa OpenAI orqali qo'shimcha matnli javob;
+OpenAI balansidan xarajat chiqadi, default OFF). CHAT_OPENAI_MODEL ixtiyoriy,
+bo'lmasa DOCUMENT_AI_MODEL ishlatiladi. Model nomini API hisobida tekshiring.
+
+Shablonlar: AI Studio -> Shablonlar -> Xizmat -> DOCX/PPTX/XLSX -> izoh -> Yuklash.
+10 MB gacha, makrossiz, tashqi havolalarsiz. Har bir xizmat+format uchun bitta faol
+shablon, umumiy fallback. Navbatdagi vazifa o'z shablon versiyasini saqlaydi.
+DOCX: uslub, chetlar, kolontitullar saqlanadi. Titulda {{MAVZU}}, {{TIL}}, {{XIZMAT}}
+belgilari bo'lgan paragraflar saqlanadi; boshqa namunaviy asosiy matn almashtiriladi.
+PPTX: master, mavzu va sarlavha+matnli layout saqlanadi; namunaviy slayd matni ko'chirilmaydi.
+XLSX: faol varaqning katak uslublari/eni ishlatiladi, eski qiymatlar va formulalar olib tashlanadi.
+AI matn yo'riqnomasi uchun izoh maydonini to'ldiring. Murakkab shablon aynan 1:1
+nusxalanmaydi, real fizik sahifa soni va dizayn qo'lda tekshiriladi.
+
+SINOV:
+Railway Deploy Logs: Student Kerek V8.2: conversation and AI Studio guards separated
+Yangi yoki eski mijozdan yangi xabar: BUSINESS_TEXT_RECEIVED.
+LLM call failed: asosiy model xatosi; fallback yuboriladi.
+connection ... not allowed to reply: Telegram Business ulanishi yoki can_reply muammosi.
+Xabar kelmasa Telegram -> Settings -> Telegram Business -> Chatbots, ulanish,
+chatlarni tanlash va javob ruxsatlarini tekshiring. Server Online bo'lishi Telegram
+xabarni yetkazganini isbotlamaydi.
+Sinovda oldin oddiy salom; so'ng oldingi ishni tuzatish; keyin yangi narx taklifi va
+aniq rozilik. AI Studio navbati, eski ish bloklanishi va mijozga fayl ketmasligini tekshiring.
+Haqiqiy Telegram/Railway/OpenAI sinovi bu paketda bajarilmagan. 89 offline test,
+Python compile va JavaScript syntax tekshirildi. Telegram runtime kutubxonalari
+lokal muhitda o'rnatilmagan; end-to-end ulanish tekshirilmagan.

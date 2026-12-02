@@ -15,9 +15,9 @@ class StudioTests(unittest.TestCase):
         o=self.incoming('Ha'); self.assertTrue(o['studio_consent']); self.assertFalse(a.eligible(o)); a.enqueue(self.c,o,'test'); self.assertEqual(self.order()['status'],'work')
         with self.assertRaises(ValueError): a.enqueue(self.c,self.order(),'test')
     def test_mixed(self):
-        o=self.incoming('Ha, ertaga aytaman'); self.assertTrue(o['studio_hold']); self.assertFalse(o['studio_consent']); self.assertTrue(a.eligible(o))
+        o=self.incoming('Ha, ertaga aytaman'); self.assertFalse(o['studio_hold']); self.assertTrue(a.guard.pending_order(self.c,o['id'])); self.assertFalse(o['studio_consent']); self.assertTrue(a.eligible(o))
     def test_ambiguous(self):
-        o=self.incoming('Narxi qancha?'); self.assertTrue(o['studio_hold']); self.assertTrue(a.eligible(o))
+        o=self.incoming('Narxi qancha?'); self.assertFalse(o['studio_hold']); self.assertTrue(a.guard.pending_order(self.c,o['id'])); self.assertTrue(a.eligible(o))
     def test_old(self): self.assertTrue(a.eligible(self.order()))
     def test_paid_guard(self):
         o=self.incoming('👍'); self.assertFalse(a.eligible(o)); self.assertEqual(o['paid'],0)

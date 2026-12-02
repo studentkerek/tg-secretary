@@ -15,7 +15,7 @@ class RevisionGuardTests(unittest.TestCase):
             self.assertTrue(g.decision(text,f.details(text)),text)
     def test_new_repeat(self):
         text='Yangi 15 bet referat kerak'; self.assertFalse(g.decision(text,f.details(text),previous={'id':3},historical=True))
-        text='15 bet referat kerak'; self.assertTrue(g.decision(text,f.details(text),previous={'id':3}))
+        text='15 bet referat kerak'; self.assertFalse(g.decision(text,f.details(text),previous={'id':3}))
     def test_new_customer(self):
         text='15 bet referat kerak'; self.assertFalse(g.decision(text,f.details(text)))
     def test_followup_new_order(self): self.assertFalse(g.decision('Ha',{},current={'id':1},previous={'id':2},historical=True))
