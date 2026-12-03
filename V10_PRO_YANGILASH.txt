@@ -1,0 +1,30 @@
+STUDENT KEREK V10.1 PRO — QOLLANBA
+
+V10 bazası hám Telegram Business baylanısı saqlanadı. AI Studio hám avtomat fayl tayarlaw qosılmaǵan.
+
+1. Railway Volume hám DB faylların zaxıralań. GitHub repo hám Railway servislerin óshirmeń.
+2. Codespaces terminalında: git pull --ff-only origin main
+   Student_Kerek_V10_Pro_UPDATE.zip faylın Explorer arqalı júkleń.
+   unzip -t Student_Kerek_V10_Pro_UPDATE.zip
+   unzip -o Student_Kerek_V10_Pro_UPDATE.zip
+   rm Student_Kerek_V10_Pro_UPDATE.zip
+   git status
+   git add secretary/core.py secretary/miniapp.py secretary/miniapp.html tests/test_pro.py .env.example V10_PRO_YANGILASH.txt
+   git commit -m "Student Kerek V10.1 Pro"
+   git push origin HEAD
+   Eger konflikt bolsa, kúshlep push etpeń. Maxfiy giltlerdi hám DB faylların GitHubqa júklemeń.
+3. Railway Start Command: python -m secretary.miniapp (ózgermeydi).
+   DB_PATH, TG_BOT_TOKEN, OWNER_USER_ID, OPENROUTER_API_KEY, OPENROUTER_MODEL, AI_PROVIDER hám Volume saqlansın.
+4. Qosımsha model (májbúriy emes): Railway Variables ishinde
+   FALLBACK_AI_PROVIDER=openai
+   FALLBACK_AI_MODEL=<OpenAI akkauntıńızda bar Chat Completions modeli ID>
+   OPENAI_API_KEY=<burınǵı isleytuǵın gilt>
+   Eger model kirgizilmese, qosımsha provider ishlatilmaydi; avvalgi bounded retry va zaxira matn saqlanadi.
+   API kaliti yoki modelni tekshirmasdan yangi model ID o'ylab topmang. Har ikkala API so'rovi ham pullik bo'lishi mumkin. Mijoz ma'lumotlari fallback providerga ham yuborilishi mumkin.
+5. Deploy -> Mini App -> Sazlawlar -> API sınaǵı. Avval sinov akkauntidan tekshiring, keyin Avtomat rejimni ishlating.
+
+Dizayn: yuborilgan React maketidagi to'q ko'k, oltin va moviy ranglar, yon menyu, kartalar. React demo raqamlari o'rniga SQLite bazasidagi haqiqiy ko'rsatkichlar. Baha esaplaw, Esabatlar, Itibar kerek, Buyırtpalar, Súhbatlar, Bahalar, Sazlawlar. Arxivlangan tasdiqlangan to'lovlar V10 umumiy tushumiga kiradi; V9 import arxivi kirmaydi. Operator interfeysi qoraqalpoq lotin yozuvida, mijoz matni va original tarif nomlari saqlanadi. API model nomlari va texnik xato kodlari asl holatda qolishi mumkin.
+
+Bot: 60 xabar va oxirgi 8 buyurtma konteksti; taxminiy narx; murakkab yoki tarifsiz loyihani qo'lda tekshirish uchun saqlash; avvalgi narxga rozilikni tekshirish; ixtiyoriy zaxira model; suratlarni tahlil qilish va API xatosidagi mahalliy zaxira javob. Sozlamalardagi mavjud kutish vaqti va rejim saqlanadi. Word/PDF/audio mazmuni avtomatik tahlil qilinmaydi. Barcha xizmatlar bajarilishini yoki mijozga har qanday sharoitda javob yetib borishini kafolatlamaydi. Noaniq narx, to'lov, murakkab buyurtma, ruxsat yo'qligi va Telegram xatosi operator nazoratini talab qiladi. AI faqat buyurtma qabul qilishga yordam beradi, fayl tayyorlamaydi.
+
+Mahalliy sinov: python -m pytest -q (75 test); Node JS sintaksisi; brauzer navigatsiyasi va kalkulyator sinovi, test SQLite ma'lumotlari bilan. Jonli Telegram, Railway va pullik AI API sinovdan o'tkazilmagan. Bu versiya mavjud V10 response recovery asosida tayyorlandi; serverda boshqa mahalliy o'zgartirishlar bo'lsa ularni alohida solishtiring.

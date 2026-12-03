@@ -94,3 +94,19 @@ def accept(c,ch):
     q=json.loads(ch['quote']); key=f"{ch['id']}:{ch['quote_rev']}"
     cur=c.execute('INSERT OR IGNORE INTO orders(chat,name,service,topic,quantity,unit,language,deadline,notes,total,created,quote_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(ch['id'],ch['name'],q['service_name'],q['topic'],q['quantity'],q['unit'],q['language'],q['deadline'],q.get('notes',''),q['total'],now(),key))
     c.execute("UPDATE chats SET stage='accepted',quote='',details='{}',reason='' WHERE id=?",(ch['id'],));return cur.lastrowid if cur.rowcount else None
+
+
+def explicit_consent(text):
+    # A plain 'yes' is not enough after an unrelated question.
+    return consent(text) and norm(text).replace(' ','') not in {'awa','aŭa','aua','аўа','ауа','да','yes','ha','xa','ҳа','ха','ok','ок'} and text.strip() not in ('👍','✅')
+
+def estimate(c,d):
+    if type(d.get('quantity')) is not int or not 1<=d['quantity']<=1000:return None
+    r=one(c,'SELECT * FROM rates WHERE code=? AND active=1',(d.get('service',''),))
+    if not r or not r['price']:return None
+    base=r['price']*d['quantity'];ids=set(d.get('extra_codes',[]));extra=min(sum(x['price'] for x in rows(c,'SELECT * FROM extras WHERE active=1') if x['code'] in ids),base//5,5000)
+    return {'total':base+extra,'base':base,'extra':extra}
+
+def estimate_text(q,lang):
+    n=f"{q['total']:,}".replace(',',' ')
+    return {'kk':f'Aldın ala {n} sum boladı. Tolıq talaplarına qarap bahanı anıqlaymız.','kk-cyrl':f'Алдын ала {n} сум болады. Толық талапларына қарап баҳасын анықлаймыз.','uz':f'Dastlabki narx {n} so‘m. To‘liq talablar asosida aniqlaymiz.','ru':f'Предварительно {n} сум. Уточним цену по полным требованиям.','en':f'Estimated price: {n} UZS, subject to the full requirements.'}.get(lang,'')
