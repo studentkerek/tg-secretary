@@ -9,9 +9,10 @@ from . import core as s
 
 log=logging.getLogger('student_kerek')
 TOKEN=os.getenv('TG_BOT_TOKEN',''); OWNER=int(os.getenv('OWNER_USER_ID','0') or 0)
-PROVIDER=os.getenv('AI_PROVIDER','openrouter' if os.getenv('OPENROUTER_API_KEY') else 'openai')
-MODEL=(os.getenv('OPENROUTER_MODEL','') if PROVIDER=='openrouter' else os.getenv('CHAT_AI_MODEL',''))
-KEY=os.getenv('OPENROUTER_API_KEY' if PROVIDER=='openrouter' else 'OPENAI_API_KEY','')
+PROVIDER=(os.getenv('AI_PROVIDER','').strip().lower() or ('openrouter' if os.getenv('OPENROUTER_API_KEY','').strip() else 'openai'))
+# Restore the legacy OpenRouter default when Railway has no explicit model.
+MODEL=((os.getenv('OPENROUTER_MODEL','').strip() or 'google/gemini-3.8-flash') if PROVIDER=='openrouter' else os.getenv('CHAT_AI_MODEL','').strip())
+KEY=os.getenv('OPENROUTER_API_KEY' if PROVIDER=='openrouter' else 'OPENAI_API_KEY','').strip()
 BASE='https://openrouter.ai/api/v1' if PROVIDER=='openrouter' else 'https://api.openai.com/v1'
 URL=os.getenv('MINIAPP_URL','') or os.getenv('DASHBOARD_PUBLIC_URL','') or ('https://'+os.getenv('RAILWAY_PUBLIC_DOMAIN','') if os.getenv('RAILWAY_PUBLIC_DOMAIN') else '')
 client=None; locks={}; tasks=set(); running=set(); bot_id=0
