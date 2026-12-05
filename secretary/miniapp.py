@@ -20,7 +20,7 @@ FALLBACK_PROVIDER=os.getenv('FALLBACK_AI_PROVIDER','openai').strip().lower()
 FALLBACK_KEY=os.getenv('OPENROUTER_API_KEY' if FALLBACK_PROVIDER=='openrouter' else 'OPENAI_API_KEY','').strip()
 URL=os.getenv('MINIAPP_URL','') or os.getenv('DASHBOARD_PUBLIC_URL','') or ('https://'+os.getenv('RAILWAY_PUBLIC_DOMAIN','') if os.getenv('RAILWAY_PUBLIC_DOMAIN') else '')
 client=None; locks={}; tasks=set(); running=set(); bot_id=0
-VERSION='10.6-smart-routing'
+VERSION='10.7-quote-confirmation'
 COMPLEX_MODEL=os.getenv('COMPLEX_AI_MODEL','').strip()
 class ServiceError(Exception):pass
 class InvalidDecision(ServiceError):pass
@@ -540,6 +540,25 @@ def mode(c,ch):
     global_mode=s.get(c,'mode')
     return 'off' if global_mode=='off' else (global_mode if ch['mode']=='inherit' else ch['mode'])
 def last_out(history):return next((m for m in reversed(history) if m['role'] in ('assistant','owner')),None)
+def local_quote_confirmation(ch,history):
+    """Only accept a directly preceding, actually delivered server quote.
+    No AI call, no new quote, no acceptance of files or changed requirements.
+    """
+    if ch.get('stage')!='quoted' or not ch.get('quote'):return None
+    batch=incoming_batch(history)
+    if len(batch)!=1 or batch[0].get('media') or not s.consent(batch[0]['text']):return None
+    prev=last_out(history)
+    if not prev or prev['role']!='assistant':return None
+    try:
+        q=json.loads(ch['quote']); old=json.loads(ch['details'])
+        if not all(q.get(k) for k in ('service','service_name','topic','quantity','unit','language','deadline','total')):return None
+        if type(q['total']) is not int or q['total']<=0:return None
+        if any(q.get(k)!=old.get(k) for k in s.FIELDS):return None
+        lang=next((l for l in ('kk','kk-cyrl','uz','ru','en') if s.norm(prev['text'])==s.norm(s.quote_text(q,l))),None)
+    except (KeyError,TypeError,ValueError):return None
+    if not lang:return None
+    return {'action':'accept','conversation_language':lang,'details':{},'new_order':False,'reply':''}
+
 def record_work_requirement(ch,history,d):
     if ch['stage']=='accepted' or not ownership_question(history):return d
     latest=incoming_batch(history)[-1]['text'].casefold()
@@ -629,13 +648,20 @@ async def process(chat):
             if not history or history[-1]['role']!='customer':return
             if ch['stage']!='quoted' and closing_batch(history):
                 s.event(c,'silent_closing',chat);return
-            day=time.strftime('%Y-%m-%d',time.gmtime()); count=s.one(c,'SELECT n FROM calls WHERE day=?',(day,));n=count['n'] if count else 0
-            limited=n>=int(s.get(c,'max_daily'))
-            if not limited:c.execute('INSERT INTO calls VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',(day,))
-        with s.db() as c:c.execute("UPDATE chats SET reason='AI talqılap atır' WHERE id=? AND rev=?",(chat,rev))
-        phase="analyze"
-        if limited:raise ServiceError('Daily AI request limit reached')
-        d=await analyze(ch,history,rates,extras,style,examples)
+            d=local_quote_confirmation(ch,history) if m=='auto' else None
+            if d is None:
+                day=time.strftime('%Y-%m-%d',time.gmtime()); count=s.one(c,'SELECT n FROM calls WHERE day=?',(day,));n=count['n'] if count else 0
+                limited=n>=int(s.get(c,'max_daily'))
+                if not limited:c.execute('INSERT INTO calls VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',(day,))
+            else:
+                s.event(c,'local_quote_confirmation',chat)
+        if d is None:
+            with s.db() as c:c.execute("UPDATE chats SET reason='AI talqılap atır' WHERE id=? AND rev=?",(chat,rev))
+            phase="analyze"
+            if limited:raise ServiceError('Daily AI request limit reached')
+            d=await analyze(ch,history,rates,extras,style,examples)
+        else:
+            log.info('Delivered quote confirmed locally; no AI request')
         if d['action']=='silent' and not closing_batch(history) and any('?' in m['text'] or m.get('media') or re.search(r'реферат|referat|слайд|slayd|презентац|prezentac|курс жумыс|kurs jumıs|ислеп|islep|метод|metod|керек|kerek|керак|kerak|бери[ңн]|beri[ńn]|беринг|нужно|сделайте|қандай|qanday|қалай|qalay|қанша|qansha|неше|neshe|билес|biles|можно|почему|сколько|помог|need|please|how|what',m['text'],re.I) for m in incoming_batch(history)):
             d={'action':'handoff','reply':fallback_reply(history,d.get('conversation_language')),'details':{}}
         phase="decision"
@@ -657,7 +683,7 @@ async def process(chat):
         if text:await send_reply(chat,rev,text,q)
         if action=='handoff':await notify_issue(chat,'Qol menen juwap kerek',ch['name'])
     except Exception as e:
-        err=safe_error(e);log.warning('Processing failed: %s',err)
+        err=safe_error(e);log.warning('Processing failed | phase=%s | error=%s',phase,err)
         # Don't retry a Telegram send of unknown outcome; it could duplicate a message.
         with s.db() as c:
             s.event(c,'error',chat,err)

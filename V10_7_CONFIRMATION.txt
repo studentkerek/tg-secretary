@@ -1,0 +1,3 @@
+V10.7 — quote confirmation fix (V10.6 ustiga)
+Avtomatik rejimda faqat oxirgi yuborilgan server narxiga aniq, bitta matnli rozilik bo'lsa buyurtma API chaqirmasdan saqlanadi. Talab o'zgarsa, fayl yuborilsa yoki boshqa savolga rozilik bo'lsa, eski avtomatik tasdiqlash yo'li ishlamaydi. Buyurtma saqlanishi to'lov yoki muddat kafolati emas. Oldin javobsiz qolgan xabarlar avtomatik qayta ishlanmaydi; Mini App orqali tekshiring.
+Kod: secretary/core.py, secretary/miniapp.py. Model, narx va dizayn sozlamalari o'zgarmaydi. Logda Delivered quote confirmed locally; no AI request yozuvi chiqadi. Haqiqiy API/Telegram sinovi bajarilmagan.
