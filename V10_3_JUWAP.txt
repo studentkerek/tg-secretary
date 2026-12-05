@@ -1,0 +1,24 @@
+Student Kerek V10.3 — natural reply patch (V10.1 PRO / V10.2)
+Faqat secretary/miniapp.py o‘zgartiriladi. Dizayn, narxlar, DB, Telegram tokeni o‘zgarmaydi.
+
+1. Codespaces terminalida git pull --ff-only origin main (xato bo‘lsa davom etmang).
+2. Student_Kerek_V10_3_NATURAL_REPLY.zip faylini Explorer orqali yuklang.
+3. Terminal:
+   unzip -t Student_Kerek_V10_3_NATURAL_REPLY.zip && unzip -o Student_Kerek_V10_3_NATURAL_REPLY.zip
+   git status
+   git add secretary/miniapp.py tests/test_natural_reply.py V10_3_JUWAP.txt
+   git commit -m "V10.3 natural AI reply recovery"
+   git push origin HEAD
+   rm Student_Kerek_V10_3_NATURAL_REPLY.zip
+4. Railway Variables: AI_PROVIDER=openai, CHAT_AI_MODEL=gpt-6.2-sol, OPENAI_API_KEY faol kalit.
+   FALLBACK_AI_MODEL bo‘sh bo‘lsa OpenRouter ishlatilmaydi. Kalitlarni hech kimga yubormang.
+   Bu sozlamalar OpenAI bilan alohida sinov uchun; mavjud OpenRouter kalitini o‘chirish shart emas.
+5. Railway: Deploy Latest Commit; Active holatni tekshiring. Start Command o‘zgarishsiz.
+   Deploy Logs: Student Kerek 10.3-natural-reply | provider=openai | model=gpt-6.2-sol | key_configured=True ...
+6. Mini App Sazlawlar -> API sınaǵı. Bu sintetik Karakalpak savoliga ishlatiladigan JSON formatida javobni tekshiradi.
+   So‘ng yangi Telegram suhbatida sinang. Rejim Avtomatik ekanini tekshiring.
+   403 davom etsa, xato kategoriyasi va provider nomini ko‘ring; kalitni ko‘rsatmang.
+   403 ruxsat, siyosat, budjet yoki boshqa provayder cheklovi bo‘lishi mumkin. Kod ushbu cheklovni chetlab o‘tmaydi.
+   AI ishlamasa erkin AI javobini kafolatlash mumkin emas; zaxira javobi hamon mavjud, takrorlanish cheklangan.
+
+Mahalliy sinovlarda HTTP javoblari taqlid qilindi. Haqiqiy API va Telegram serverida jonli test o‘tkazilmadi.
