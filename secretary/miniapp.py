@@ -20,7 +20,8 @@ FALLBACK_PROVIDER=os.getenv('FALLBACK_AI_PROVIDER','openai').strip().lower()
 FALLBACK_KEY=os.getenv('OPENROUTER_API_KEY' if FALLBACK_PROVIDER=='openrouter' else 'OPENAI_API_KEY','').strip()
 URL=os.getenv('MINIAPP_URL','') or os.getenv('DASHBOARD_PUBLIC_URL','') or ('https://'+os.getenv('RAILWAY_PUBLIC_DOMAIN','') if os.getenv('RAILWAY_PUBLIC_DOMAIN') else '')
 client=None; locks={}; tasks=set(); running=set(); bot_id=0
-VERSION='10.5-token-efficient'
+VERSION='10.6-smart-routing'
+COMPLEX_MODEL=os.getenv('COMPLEX_AI_MODEL','').strip()
 class ServiceError(Exception):pass
 class InvalidDecision(ServiceError):pass
 class ProviderError(ServiceError):
@@ -427,6 +428,44 @@ async def notify_issue(chat,err,name):
         s.event(c,'issue_notice',chat,err)
     await notify(f'{name}: {err}. Mini App → Súhbatlar. Uqsas qáteler {window//60} minutta bir ret xabarlanadı.')
 
+# Local, conservative routing: no model call or token charge to choose a model.
+# Only the current incoming batch is scored; old complex jobs do not make every reply expensive.
+_SERVICE_PATTERNS=(r'referat|реферат',r'slayd|слайд|prezent|презентац|presentation',r'kurs\s*(?:jum|ish)|курс\s*(?:жум|иш|ов)|coursework',r'maqala|мақала|макала|стать[яюеиь]|article',r'tezis|тезис',r'diplom|диплом|dissert|диссертац',r'metod|метод|sabaq\s*islen|сабақ\s*ислен|dars\s*ishlan|lesson plan',r'excel|эксель|xlsx|access|arcgis|sql|multisim|python|программ|dastur|код|кодлау')
+_COMPLEX_PATTERNS=(r'formula|формул|mathtype|маттайп|теңлем|теńlem|уравнен',r'skrinshot|скриншот|screenshot|diagram|диаграм|grafik|график',r'analiz|анализ|tahlil|талқыла|талдау|салыстыр|salıstır|taqqosla|сравн|compare|analysis',r'snoska|сноск|citation|источник|ilmiy\s*derek|илимий\s*дерек|ilmiy\s*manba',r'shablon|шаблон|template|namuna|үлги|úlgi',r'eki\s*topar|еки\s*топар|2\s*топар|2\s*topar|ikki\s*guruh|2\s*guruh|two groups|две группы|двух групп',r'qosımsha\s*talap|қосымша\s*талап|qo.shimcha\s*talab|дополнительн\w*\s*требован',r'basqasha|басқаша|баскаша|boshqacha|нестандарт|custom|murakkab|мураккаб|қурамалы|quramalı|сложн')
+
+def smart_routing_enabled():
+    return PROVIDER=='openrouter' and bool(KEY and MODEL and COMPLEX_MODEL and COMPLEX_MODEL!=MODEL)
+
+def complex_reason(history,has_task_photo=False):
+    batch=incoming_batch(history)
+    if not batch:return ''
+    text=' '.join(m.get('text','') for m in batch).strip()
+    if not has_task_photo and (closing_batch(history) or (len(batch)==1 and s.consent(text))):return ''
+    if has_task_photo:return 'task_photo'
+    services=sum(bool(re.search(p,text,re.I)) for p in _SERVICE_PATTERNS)
+    signals=sum(bool(re.search(p,text,re.I)) for p in _COMPLEX_PATTERNS)
+    # A simple price/status/quantity question should not select Hydrogen just because
+    # the previous order was complex. A short genuine multi-service request may.
+    if services>=2:return 'multiple_services'
+    if signals>=2:return 'multiple_requirements'
+    if len(text)>=450 or len(text.split())>=75:return 'long_request'
+    if signals and (len(text)>=120 or len(text.split())>=22):return 'detailed_special_request'
+    return ''
+
+def model_candidates(history=None,has_task_photo=False,check_all=False):
+    primary=(PROVIDER,MODEL,KEY,BASE)
+    candidates=[primary] if KEY and MODEL else []
+    if smart_routing_enabled():
+        complex_model=(PROVIDER,COMPLEX_MODEL,KEY,BASE)
+        if check_all:candidates.append(complex_model)
+        elif complex_reason(history or [],has_task_photo):candidates.insert(0,complex_model)
+    if FALLBACK_KEY and FALLBACK_MODEL and FALLBACK_PROVIDER in ('openai','openrouter'):
+        fallback=(FALLBACK_PROVIDER,FALLBACK_MODEL,FALLBACK_KEY,'https://openrouter.ai/api/v1' if FALLBACK_PROVIDER=='openrouter' else 'https://api.openai.com/v1')
+        # Never escalate an ordinary Flash message to Hydrogen through a duplicate fallback setting.
+        is_complex_fallback=smart_routing_enabled() and (FALLBACK_PROVIDER,FALLBACK_MODEL)==(PROVIDER,COMPLEX_MODEL)
+        if not is_complex_fallback and not any(x[:2]==fallback[:2] for x in candidates):candidates.append(fallback)
+    return candidates
+
 async def analyze(ch,history,rates,extras,style,examples):
     if PROVIDER not in ('openrouter','openai'):raise ServiceError('Unsupported AI_PROVIDER')
     with s.db() as c:
@@ -450,13 +489,12 @@ async def analyze(ch,history,rates,extras,style,examples):
             if part:parts.append(part)
         except Exception as e:
             log.warning('Photo unavailable: %s',safe_error(e));parts.append({'type':'text','text':'A customer photo could not be downloaded; do not claim to see its contents.'})
-    candidates=[]
-    if KEY and MODEL:candidates.append((PROVIDER,MODEL,KEY,BASE))
-    if FALLBACK_KEY and FALLBACK_MODEL and FALLBACK_PROVIDER in ('openai','openrouter') and (FALLBACK_PROVIDER,FALLBACK_MODEL)!=(PROVIDER,MODEL):
-        candidates.append((FALLBACK_PROVIDER,FALLBACK_MODEL,FALLBACK_KEY,'https://openrouter.ai/api/v1' if FALLBACK_PROVIDER=='openrouter' else 'https://api.openai.com/v1'))
+    candidates=model_candidates(history,any(p.get('type')=='image_url' for p in parts))
     if not candidates:raise ServiceError('AI key or model is not configured')
     last=InvalidDecision('AI returned invalid decision'); attempts=0
     for provider,model,key,base in candidates:
+        if attempts and isinstance(last,ProviderError) and last.provider==provider and last.category in ('billing_or_quota','invalid_key'):
+            continue
         for attempt in range(2 if len(candidates)==1 else 1):
             if attempts and not reserve_retry():raise last
             reply_only=isinstance(last,InvalidDecision) and attempts>0
@@ -468,6 +506,7 @@ async def analyze(ch,history,rates,extras,style,examples):
             body={'model':model,'messages':[{'role':'system','content':prompt},{'role':'user','content':parts}],'max_completion_tokens':3000}
             if provider=='openai' and not reply_only:body['response_format']={'type':'json_object'}
             try:
+                log.info('AI request | provider=%s | model=%s | attempt=%s',provider,model,attempts)
                 r=await client.post(base+'/chat/completions',headers={'Authorization':'Bearer '+key},json=body,timeout=22 if len(candidates)>1 else (35 if not attempt else 25))
                 if r.status_code>=400:
                     raise provider_error(r,provider)
@@ -708,6 +747,7 @@ async def life(app):
     global client
     s.init()
     log.info('Student Kerek %s | provider=%s | model=%s | key_configured=%s | fallback_configured=%s',VERSION,PROVIDER,MODEL,bool(KEY),bool(FALLBACK_KEY and FALLBACK_MODEL))
+    log.info('Smart routing | enabled=%s | complex_model=%s',smart_routing_enabled(),COMPLEX_MODEL if smart_routing_enabled() else 'off')
     # No automatic execution of old pending work after a restart.
     with s.db() as c:c.execute("UPDATE chats SET due=0,reason='Server qayta iske túsirildi — tekseriń' WHERE due>0 OR reason='AI talqılap atır'")
     async with httpx.AsyncClient() as hc:
@@ -835,10 +875,7 @@ def archive_list():
     with s.db() as c:return {'orders':s.rows(c,'SELECT * FROM orders WHERE archived=1 ORDER BY id DESC LIMIT 500'),'legacy':[json.loads(r['payload']) for r in s.rows(c,'SELECT payload FROM legacy_orders ORDER BY id DESC LIMIT 500')]}
 @app.post('/api/check',dependencies=[Depends(auth)])
 async def check():
-    candidates=[]
-    if KEY and MODEL:candidates.append((PROVIDER,MODEL,KEY,BASE))
-    if FALLBACK_KEY and FALLBACK_MODEL and FALLBACK_PROVIDER in ('openai','openrouter') and (FALLBACK_PROVIDER,FALLBACK_MODEL)!=(PROVIDER,MODEL):
-        candidates.append((FALLBACK_PROVIDER,FALLBACK_MODEL,FALLBACK_KEY,'https://openrouter.ai/api/v1' if FALLBACK_PROVIDER=='openrouter' else 'https://api.openai.com/v1'))
+    candidates=model_candidates(check_all=True)
     if not candidates:raise HTTPException(422,'AI key/model missing')
     results=[]
     for provider,model,key,base in candidates:
@@ -854,7 +891,7 @@ async def check():
             results.append({'provider':provider,'model':model,'ok':True})
         except Exception as e:results.append({'provider':provider,'model':model,'ok':False,'error':safe_error(e)})
     if not all(x['ok'] for x in results):
-        raise HTTPException(502,' | '.join(x['provider']+': '+('OK' if x['ok'] else x['error']) for x in results))
+        raise HTTPException(502,' | '.join(x['provider']+'/'+x['model']+': '+('OK' if x['ok'] else x['error']) for x in results))
     return {'ok':True,'model':MODEL,'results':results}
 
 def main():

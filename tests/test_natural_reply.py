@@ -26,4 +26,4 @@ def test_real_text_recovery(monkeypatch,first):
 def test_bad_text(raw):
     with pytest.raises(a.InvalidDecision):a.recover_text(raw,[h('Referat kerek')])
 
-def test_version():assert a.health()['version']=='10.5-token-efficient'
+def test_version():assert a.health()['version']=='10.6-smart-routing'

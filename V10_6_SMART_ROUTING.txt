@@ -1,0 +1,30 @@
+Student Kerek V10.6 — Smart Routing (V10.5 ustidan yangilash)
+
+Railway Variables:
+AI_PROVIDER=openrouter
+OPENROUTER_MODEL=google/gemini-3.8-flash
+COMPLEX_AI_MODEL=google/gemini-4-hydrogen
+OPENROUTER_API_KEY — avvalgi faol kalit (maxfiy).
+FALLBACK_AI_MODEL — bo'sh (faqat ikki Gemini modelini ishlatish uchun).
+
+COMPLEX_AI_MODEL bo'sh bo'lsa, qo'shimcha routing o'chadi.
+Oddiy xabarlar Flash; bir nechta xizmat, bir nechta maxsus talab, uzun
+buyurtma yoki yuklab olingan topshiriq surati Hydrogen. To'lov kontekstidagi
+suratlar avvalgi himoya orqali yuborilmaydi. Word/PDF fayllari mazmunini
+avtomatik o'qish bu yangilanishda qo'shilmagan.
+Tanlash Python orqali, alohida API so'rovisiz. Tasnif taxminiy.
+Hydrogen vaqtinchalik xato yoki noto'g'ri javob qaytarsa, mavjud kundalik
+limit doirasida Flash orqali tiklashga urinish mumkin. Siyosat, noma'lum
+403 yoki bir kalitning balans/limit muammosi aylanib o'tilmaydi.
+
+O'rnatish: avval git pull --ff-only origin main, ZIP oching, git status.
+git add secretary/miniapp.py tests/test_natural_reply.py tests/test_smart_routing.py .env.example V10_6_SMART_ROUTING.txt
+git commit -m "V10.6 smart Gemini routing"
+git push origin HEAD
+Railway o'zgaruvchilarini saqlang va Deploy qiling.
+Mini App > Sazlawlar > API sinaǵi ikkala modelni sinaydi (pullik so'rov).
+Railway Deploy Logs: AI request | provider=openrouter | model=... 
+OpenRouter Activity bo'yicha haqiqiy model sarfini ko'ring.
+Start Command, DB_PATH, Telegram token, tariflar va Mini App dizayni o'zgarmaydi.
+API kaliti limiti va balansini tekshiring; ikkala model bir xil kalitni ishlatadi.
+Mahalliy mock HTTP sinovlari; haqiqiy Railway/Telegram/OpenRouter sinovi bajarilmagan.
