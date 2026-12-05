@@ -1,0 +1,28 @@
+Student Kerek V10.5 — Token efficiency (V10.4 ustidan UPDATE)
+
+Yangilanish faqat secretary/miniapp.py va testlar uchun. AI provider/model,
+Mini App HTML, baza, narx, quote va consent mexanizmlari o‘zgarmagan.
+Baza migratsiyasi yo‘q. To‘liq suhbat tarixini o‘chirmaydi.
+
+AI so‘rovi: oxirgi 16 xabar (ketma-ket yangi xabarlar ko‘proq bo‘lsa, hammasi),
+60 tagacha mavjud tarixdan 4 ta mos eski parcha, 5 tagacha mos suhbat namunasi
+(1200 belgi chegarasi), oxirgi 8 buyurtmadan 3 tagacha mos buyurtma.
+Joriy buyurtma talablari, kelishilgan narx, tariflar, qo‘shimchalar va administrator
+uslub ko‘rsatmasi to‘liq saqlanadi. Qisqa prompt. Alohida AI xotira xulosasi
+so‘rovi yo‘q; moslik lokal qoidalar bilan baholanadi. Eski parcha tanlash
+mukammal emas; juda uzun yoki rasmli so‘rovda token ko‘proq bo‘lishi mumkin.
+
+O‘rnatish (Codespaces, V10.4 asosida):
+  git pull --ff-only origin main
+  unzip -t Student_Kerek_V10_5_TOKEN_EFFICIENT.zip
+  unzip -o Student_Kerek_V10_5_TOKEN_EFFICIENT.zip
+  rm Student_Kerek_V10_5_TOKEN_EFFICIENT.zip
+  git status
+  git add secretary/miniapp.py tests/test_natural_reply.py tests/test_token_efficiency.py V10_5_TOKEN_TEUEMLEW.txt
+  git commit -m "V10.5 token efficient context"
+  git push origin HEAD
+Railway Start Command va Variables o‘zgarmaydi. Deploy Logs: 10.5-token-efficient.
+Mahalliy test: python -m pytest -q (128 ta test).
+Jonli API va Telegram tekshirilmagan. Tokenlar uchun OpenAI Usage sahifasida
+bot kaliti va modelini tanlab, input tokens / requests nisbatini solishtiring.
+Rollback: V10.5 commitini git revert orqali bekor qilish mumkin.
