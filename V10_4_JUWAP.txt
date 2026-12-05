@@ -1,0 +1,17 @@
+Student Kerek 10.4-customer-care — V10.3 uchun jamlangan suhbat tuzatishi
+
+1. V10.1 PRO / V10.3 asosidagi loyihaga arxivni oching. Faqat miniapp.py va test fayllari yangilanadi. Mini App HTML, baza, tariflar, API kalitlari o'zgarmaydi.
+2. GitHub Codespaces:
+   git pull --ff-only origin main
+   unzip -t Student_Kerek_V10_4_CUSTOMER_CARE.zip
+   unzip -o Student_Kerek_V10_4_CUSTOMER_CARE.zip
+   rm Student_Kerek_V10_4_CUSTOMER_CARE.zip
+   git add secretary/miniapp.py tests/test_natural_reply.py tests/test_customer_care.py V10_4_JUWAP.txt
+   git commit -m "V10.4 customer care and conversation continuity"
+   git push origin HEAD
+3. Railway Deployments: yangi commitni tekshiring. Start Command va Variables o'zgarishsiz. Logda Student Kerek 10.4-customer-care bo'lishi kerak.
+4. Mini App: API sınaǵı va avtomatik rejimni tekshiring. Boshqa akkauntdan yangi xabar yuboring.
+
+Yangiliklar: AI faqat buyurtma qabul qilishi, ishni egasi tayyorlashi haqida aniq ko'rsatma; AI ishlatmaslik talabi alohida qayd etiladi, tasdiqlanmagan kafolat berilmaydi. Muddati haqida savolga foydali javob, mahalliy sana/vaqt va xabar sanalari, avvalgi buyurtmalar holati, bir xil javobni 10 daqiqadan keyin qayta yuborish imkoniyati. Oldingi xabarlar bazada saqlanadi, modelga oxirgi 60 xabar va 8 buyurtma beriladi. Avvalgi xavfsizlik, to'lov va narx himoyasi saqlangan. 119 ta mahalliy test o'tdi; API sinovlari mock, real Telegram va Railway tekshirilmagan.
+
+Telegram Business faqat oxirgi 24 soatda kiruvchi xabar bo'lgan mos chatlarga javob berish huquqini beradi. Ertasi kuni yangi xabar kelsa, odatdagi javob mexanizmi ishlaydi. API xatosi, Telegram ruxsati, limit yoki server nosozligida 100% javob yoki buyurtma kafolati yo'q.
