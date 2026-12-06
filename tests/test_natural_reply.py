@@ -26,4 +26,4 @@ def test_real_text_recovery(monkeypatch,first):
 def test_bad_text(raw):
     with pytest.raises(a.InvalidDecision):a.recover_text(raw,[h('Referat kerek')])
 
-def test_version():assert a.health()['version']=='10.7-quote-confirmation'
+def test_version():assert a.health()['version']=='10.8-reasoning-budget'

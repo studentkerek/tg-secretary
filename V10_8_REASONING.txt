@@ -1,0 +1,28 @@
+Student Kerek V10.8 — жуўап лимитин дүзетиў (V10.7 үстинен)
+
+Машқала. Gemini 3.8 Flash жуўап бериўден алдын «ойлайды». Ойлаў ҳәм жуўап бир токен лимитин бөлиседи. Бурынғы кодта бул лимит 3000 еди. Модел лимиттиң бәрин ойлаўға жумсап, жуўапты бос қайтарған (finish_reason=length). Сонда бот қысқа «тек текст» жолына өткен ҳәм ҳәр сүҳбатқа «Qol menen juwap kerek» деп хабарлаған. Буйыртпа мағлыўматлары жыйналмаған, баҳа айтылмаған. Tastıyıqlaw режиминде мижазға ҳеш нәрсе жиберилмеген.
+
+Дүзетиў. OpenRouter сораўына ойлаў дәрежеси қосылды: reasoning effort=low. Токен лимити 8000 болды. Жуўап лимитте кесилсе, бот толық сораўды қайтадан жибереди (лимит 16000). Жуўап қабыл етилмесе, себеби логқа жазылады. Мижаз тексти логқа жазылмайды.
+
+Орнатыў (Codespaces, V10.7 үстинен):
+1. git pull --ff-only origin main
+2. Student_Kerek_V10_8_REASONING.zip файлын Explorer арқалы жүклең.
+3. unzip -t Student_Kerek_V10_8_REASONING.zip
+   unzip -o Student_Kerek_V10_8_REASONING.zip
+   rm Student_Kerek_V10_8_REASONING.zip
+4. git status
+   git add secretary/miniapp.py tests/test_reasoning_budget.py tests/test_natural_reply.py .env.example V10_8_REASONING.txt
+   git commit -m "V10.8 reasoning budget fix"
+   git push origin HEAD
+5. Railway → Deployments: жаңа commit Active болсын. Deploy Logs ишинде мына қатарлар шығыўы керек:
+   Student Kerek 10.8-reasoning-budget
+   AI budget | reasoning_effort=low | max_tokens=8000
+6. Mini App → Sazlawlar → API sınaǵı. Режим «Avtomat» екенин тексериң.
+
+Railway Variables өзгермейди. Қәлесеңиз (мәжбүрий емес):
+AI_REASONING_EFFORT=low (none, minimal, low, medium, high)
+AI_MAX_TOKENS=8000
+
+Логда «AI attempt failed» қатары жийи шықса, сол қатарды көширип жибериң: онда себеп ҳәм токен саны бар, мижаз тексти жоқ.
+Бурын жуўапсыз қалған хабарлар автомат түрде қайта исленбейди. Оларды Mini App → Itibar kerek арқалы тексериң.
+Жергиликли 154 тест өтти. Ҳақыйқый OpenRouter, Telegram ҳәм Railway сынаўы исленбеди.
