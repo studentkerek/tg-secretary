@@ -1,0 +1,29 @@
+Student Kerek V10.9 — telefon ilovasi (Flutter) uchun kirish
+
+Nima qo'shildi:
+- Telegram orqali kirish: /app/telegram-login sahifasi (Telegram Login Widget).
+- Google orqali kirish: /api/app/google (ID token Google'da tekshiriladi).
+- /api/app/config — ilova uchun ochiq sozlamalar (maxfiy narsa yo'q).
+- Barcha /api/... so'rovlar endi "Authorization: Bearer <token>" bilan ham ishlaydi.
+- Faqat bot egasi kira oladi: Telegram ID = OWNER_USER_ID, Google e-mail = APP_GOOGLE_EMAILS ro'yxatida.
+- V10.8 tuzatishi (AI token limiti) ham shu ichida.
+
+O'rnatish (Codespaces):
+  git pull --ff-only origin main
+  (Student_Kerek_V10_9_APP_LOGIN.zip ni Explorer orqali yuklang)
+  unzip -o Student_Kerek_V10_9_APP_LOGIN.zip
+  rm Student_Kerek_V10_9_APP_LOGIN.zip
+  git add secretary/miniapp.py secretary/appauth.py tests/test_app_auth.py tests/test_reasoning_budget.py tests/test_natural_reply.py .env.example V10_8_REASONING.txt V10_9_APP_LOGIN.txt
+  git commit -m "V10.9 app login"
+  git push origin HEAD
+
+Railway Deploy Logs'da: Student Kerek 10.9-app-login
+
+Railway Variables (Google orqali kirish uchun):
+  APP_GOOGLE_CLIENT_ID = Google Cloud'dagi "Web application" OAuth Client ID
+  APP_GOOGLE_EMAILS    = kirishga ruxsat berilgan Gmail(lar), vergul bilan
+  APP_SECRET           = ixtiyoriy; o'zgartirsangiz barcha telefonlar tizimdan chiqadi
+
+Telegram orqali kirish uchun: @BotFather -> /setdomain -> botni tanlang -> Railway domeningizni yuboring.
+
+Lokal testlar: 167 ta o'tdi.

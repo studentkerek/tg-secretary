@@ -5,8 +5,9 @@ from pathlib import Path
 from urllib.parse import parse_qsl
 import httpx, uvicorn
 from fastapi import FastAPI, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from . import core as s
+from . import appauth
 
 log=logging.getLogger('student_kerek')
 TOKEN=os.getenv('TG_BOT_TOKEN',''); OWNER=int(os.getenv('OWNER_USER_ID','0') or 0)
@@ -19,8 +20,8 @@ FALLBACK_MODEL=os.getenv('FALLBACK_AI_MODEL','').strip()
 FALLBACK_PROVIDER=os.getenv('FALLBACK_AI_PROVIDER','openai').strip().lower()
 FALLBACK_KEY=os.getenv('OPENROUTER_API_KEY' if FALLBACK_PROVIDER=='openrouter' else 'OPENAI_API_KEY','').strip()
 URL=os.getenv('MINIAPP_URL','') or os.getenv('DASHBOARD_PUBLIC_URL','') or ('https://'+os.getenv('RAILWAY_PUBLIC_DOMAIN','') if os.getenv('RAILWAY_PUBLIC_DOMAIN') else '')
-client=None; locks={}; tasks=set(); running=set(); bot_id=0
-VERSION='10.8-reasoning-budget'
+client=None; locks={}; tasks=set(); running=set(); bot_id=0; bot_username=''
+VERSION='10.9-app-login'
 COMPLEX_MODEL=os.getenv('COMPLEX_AI_MODEL','').strip()
 # Gemini 3.x on OpenRouter "thinks" before answering, and thinking shares the
 # completion token budget with the JSON answer. With the old 3000-token cap the
@@ -773,12 +774,12 @@ async def handle(update):
             c.execute('UPDATE chats SET updated=?,name=?,username=?,rev=rev+1,due=?,unseen=1,reason=? WHERE id=?',(s.now(),name,m['chat'].get('username',''),due,'Eski yamasa ózgertilgen xabar — qol menen tekseriń' if stale else '',chat))
             s.event(c,'received',chat)
 async def poll():
-    global bot_id
+    global bot_id,bot_username
     while True:
         try:
             if not TOKEN or not OWNER:raise ServiceError('TG_BOT_TOKEN / OWNER_USER_ID missing')
             if not bot_id:
-                bot_id=(await tg('getMe'))['id'];log.info('Telegram connected')
+                me=await tg('getMe');bot_id=me['id'];bot_username=me.get('username','');log.info('Telegram connected')
                 wh=await tg('getWebhookInfo')
                 if wh.get('url'):
                     bot_id=0;raise ServiceError('Existing webhook: disable it manually before polling')
@@ -823,9 +824,42 @@ def verify(raw,token,owner):
     sig=d.pop('hash');check='\n'.join(f'{k}={v}' for k,v in sorted(d.items()));secret=hmac.new(b'WebAppData',token.encode(),hashlib.sha256).digest()
     return hmac.compare_digest(sig,hmac.new(secret,check.encode(),hashlib.sha256).hexdigest()) and -60<=time.time()-int(d['auth_date'])<=86400 and json.loads(d['user'])['id']==owner
 def auth(request:Request):
+    # Phone app (Flutter): "Authorization: Bearer <token>" from /api/app/google or Telegram login.
+    bearer=request.headers.get('Authorization','')
+    if bearer.startswith('Bearer '):
+        if appauth.check_token(TOKEN,bearer[7:].strip()):return
+        raise HTTPException(401,'Sessiya tugagan, qayta kiring')
     try:valid=verify(request.headers.get('X-Telegram-Init-Data',''),TOKEN,OWNER)
     except Exception:valid=False
     if not valid:raise HTTPException(403,'Mini App tek iyesi ushın')
+def public_url(request:Request):
+    return (URL or ('https://'+request.url.netloc)).rstrip('/')
+@app.get('/app/telegram-login',response_class=HTMLResponse)
+def app_telegram_login(request:Request):
+    if not bot_username:return HTMLResponse(appauth.message_page('Bot hali ishga tushmagan. Bir daqiqadan keyin qayta urinib ko‘ring.'),503)
+    return appauth.login_page(bot_username,public_url(request)+'/app/telegram-callback')
+@app.get('/app/telegram-callback')
+def app_telegram_callback(request:Request):
+    params=dict(request.query_params)
+    if not appauth.telegram_login_valid(params,TOKEN,OWNER):
+        log.warning('App login refused | via=telegram')
+        return HTMLResponse(appauth.message_page('Kirish rad etildi: bu ilova faqat bot egasi uchun.'),403)
+    log.info('App login | via=telegram')
+    return RedirectResponse(appauth.CALLBACK+'?token='+appauth.make_token(TOKEN,params['id'],'telegram'),302)
+@app.post('/api/app/google')
+async def app_google(data:dict):
+    email=await appauth.google_email(client,str(data.get('id_token','')))
+    if not email:
+        log.warning('App login refused | via=google')
+        raise HTTPException(403,'Bu Google akkaunt uchun ruxsat yo‘q')
+    log.info('App login | via=google')
+    return {'token':appauth.make_token(TOKEN,email,'google')}
+@app.get('/api/app/config')
+def app_config():
+    # Public, non-secret: lets the phone app start Google/Telegram login without rebuilding.
+    return {'google_client_id':appauth.google_client_id(),'google_enabled':bool(appauth.google_client_id() and appauth.google_emails()),'telegram_bot':bot_username,'version':VERSION}
+@app.get('/api/app/me',dependencies=[Depends(auth)])
+def app_me():return {'ok':True,'version':VERSION}
 @app.middleware('http')
 async def headers(req,call):
     r=await call(req);r.headers['Cache-Control']='no-store';r.headers['X-Content-Type-Options']='nosniff';r.headers['Referrer-Policy']='no-referrer';return r
