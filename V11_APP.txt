@@ -1,0 +1,24 @@
+Student Kerek V11 — telefon ilovasi uchun to'liq server
+
+Yangi:
+- AI boshqaruvi: modelni ilovadan almashtirish (Flash/Hydrogen), avtomatik tanlash, o'ylash darajasi.
+- API xarajatlari: har bir AI so'rovning tokenlari va narxi saqlanadi, OpenRouter balansi.
+- Statistika va moliya: kunlik/haftalik/oylik daromad, qarzdorlar, to'lovlar.
+- Kalendar: buyurtma muddati matndan avtomatik sana bo'ladi (ertaga, 20-dekabr, 3 kun...).
+- Push: telefon ekraniga bildirishnoma (Firebase).
+- Bot sozlamalariga "push" (on/off) qo'shildi.
+
+O'rnatish (Codespaces):
+  git pull --ff-only origin main
+  (Student_Kerek_V11_SERVER.zip ni Explorer orqali yuklang)
+  unzip -o Student_Kerek_V11_SERVER.zip
+  rm Student_Kerek_V11_SERVER.zip
+  git add -A secretary tests requirements.txt .env.example V11_APP.txt
+  git commit -m "V11 app server"
+  git push origin HEAD
+Railway Deploy Logs: Student Kerek 11.0-app
+
+Push uchun Railway Variables (ixtiyoriy):
+  FIREBASE_ANDROID_JSON    = google-services.json faylining to'liq matni
+  FIREBASE_SERVICE_ACCOUNT = service account kalit JSON faylining to'liq matni
+Lokal testlar: 185 ta o'tdi.

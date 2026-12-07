@@ -7,7 +7,7 @@ import httpx, uvicorn
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from . import core as s
-from . import appauth
+from . import appauth, appapi
 
 log=logging.getLogger('student_kerek')
 TOKEN=os.getenv('TG_BOT_TOKEN',''); OWNER=int(os.getenv('OWNER_USER_ID','0') or 0)
@@ -21,7 +21,7 @@ FALLBACK_PROVIDER=os.getenv('FALLBACK_AI_PROVIDER','openai').strip().lower()
 FALLBACK_KEY=os.getenv('OPENROUTER_API_KEY' if FALLBACK_PROVIDER=='openrouter' else 'OPENAI_API_KEY','').strip()
 URL=os.getenv('MINIAPP_URL','') or os.getenv('DASHBOARD_PUBLIC_URL','') or ('https://'+os.getenv('RAILWAY_PUBLIC_DOMAIN','') if os.getenv('RAILWAY_PUBLIC_DOMAIN') else '')
 client=None; locks={}; tasks=set(); running=set(); bot_id=0; bot_username=''
-VERSION='10.9-app-login'
+VERSION='11.0-app'
 COMPLEX_MODEL=os.getenv('COMPLEX_AI_MODEL','').strip()
 # Gemini 3.x on OpenRouter "thinks" before answering, and thinking shares the
 # completion token budget with the JSON answer. With the old 3000-token cap the
@@ -73,11 +73,21 @@ def provider_error(r,provider):
     else:category='request_failed'
     return ProviderError(provider,status,category)
 
+def ai_conf():
+    """Model settings: values saved from the phone app override Railway Variables."""
+    try:
+        with s.db() as c:o={k:appapi.setting(c,'ai_'+k) for k in ('model','complex_model','routing','effort')}
+    except Exception:o={}
+    return {'model':o.get('model') or MODEL,'complex_model':o.get('complex_model') or COMPLEX_MODEL,
+            'routing':o.get('routing','') or 'on','effort':o.get('effort') or REASONING_EFFORT}
+def cur_model():return ai_conf()['model']
+
 def ai_body(provider,model,messages,retry=False):
     """Chat-completions body. A retry after a cut-off answer gets less thinking and more room."""
     body={'model':model,'messages':messages,'max_completion_tokens':min(MAX_TOKENS*2,60000) if retry else MAX_TOKENS}
-    if provider=='openrouter' and REASONING_EFFORT:
-        effort=REASONING_EFFORT
+    effort=ai_conf()['effort'] if provider=='openrouter' else ''
+    if provider=='openrouter':body['usage']={'include':True}  # returns cost for the API-costs screen
+    if provider=='openrouter' and effort in appapi.EFFORTS:
         if retry and effort not in ('none','minimal','low'):effort='low'
         body['reasoning']={'effort':effort}
     return body
@@ -102,7 +112,9 @@ def safe_error(e):
     # Never serialize request URLs or secret-bearing exception bodies.
     return str(e)[:300] if isinstance(e,ServiceError) else type(e).__name__
 async def notify(text):
-    with s.db() as c: enabled=s.get(c,'notifications')=='on'
+    with s.db() as c: enabled=s.get(c,'notifications')=='on';push=s.get(c,'push')=='on'
+    if push:
+        job=asyncio.create_task(appapi.send_push(client,s.db,'Student Kerek',text));tasks.add(job);job.add_done_callback(tasks.discard)
     if enabled:
         try:await tg('sendMessage',{'chat_id':OWNER,'text':text[:3500]})
         except Exception as e:log.warning('Owner notification: %s',safe_error(e))
@@ -461,7 +473,8 @@ _SERVICE_PATTERNS=(r'referat|реферат',r'slayd|слайд|prezent|през
 _COMPLEX_PATTERNS=(r'formula|формул|mathtype|маттайп|теңлем|теńlem|уравнен',r'skrinshot|скриншот|screenshot|diagram|диаграм|grafik|график',r'analiz|анализ|tahlil|талқыла|талдау|салыстыр|salıstır|taqqosla|сравн|compare|analysis',r'snoska|сноск|citation|источник|ilmiy\s*derek|илимий\s*дерек|ilmiy\s*manba',r'shablon|шаблон|template|namuna|үлги|úlgi',r'eki\s*topar|еки\s*топар|2\s*топар|2\s*topar|ikki\s*guruh|2\s*guruh|two groups|две группы|двух групп',r'qosımsha\s*talap|қосымша\s*талап|qo.shimcha\s*talab|дополнительн\w*\s*требован',r'basqasha|басқаша|баскаша|boshqacha|нестандарт|custom|murakkab|мураккаб|қурамалы|quramalı|сложн')
 
 def smart_routing_enabled():
-    return PROVIDER=='openrouter' and bool(KEY and MODEL and COMPLEX_MODEL and COMPLEX_MODEL!=MODEL)
+    a=ai_conf()
+    return PROVIDER=='openrouter' and a['routing']=='on' and bool(KEY and a['model'] and a['complex_model'] and a['complex_model']!=a['model'])
 
 def complex_reason(history,has_task_photo=False):
     batch=incoming_batch(history)
@@ -480,16 +493,17 @@ def complex_reason(history,has_task_photo=False):
     return ''
 
 def model_candidates(history=None,has_task_photo=False,check_all=False):
-    primary=(PROVIDER,MODEL,KEY,BASE)
-    candidates=[primary] if KEY and MODEL else []
+    a=ai_conf()
+    primary=(PROVIDER,a['model'],KEY,BASE)
+    candidates=[primary] if KEY and a['model'] else []
     if smart_routing_enabled():
-        complex_model=(PROVIDER,COMPLEX_MODEL,KEY,BASE)
+        complex_model=(PROVIDER,a['complex_model'],KEY,BASE)
         if check_all:candidates.append(complex_model)
         elif complex_reason(history or [],has_task_photo):candidates.insert(0,complex_model)
     if FALLBACK_KEY and FALLBACK_MODEL and FALLBACK_PROVIDER in ('openai','openrouter'):
         fallback=(FALLBACK_PROVIDER,FALLBACK_MODEL,FALLBACK_KEY,'https://openrouter.ai/api/v1' if FALLBACK_PROVIDER=='openrouter' else 'https://api.openai.com/v1')
         # Never escalate an ordinary Flash message to Hydrogen through a duplicate fallback setting.
-        is_complex_fallback=smart_routing_enabled() and (FALLBACK_PROVIDER,FALLBACK_MODEL)==(PROVIDER,COMPLEX_MODEL)
+        is_complex_fallback=smart_routing_enabled() and (FALLBACK_PROVIDER,FALLBACK_MODEL)==(PROVIDER,a['complex_model'])
         if not is_complex_fallback and not any(x[:2]==fallback[:2] for x in candidates):candidates.append(fallback)
     return candidates
 
@@ -541,7 +555,9 @@ async def analyze(ch,history,rates,extras,style,examples):
                 r=await client.post(base+'/chat/completions',headers={'Authorization':'Bearer '+key},json=body,timeout=22 if len(candidates)>1 else (35 if not attempt else 25))
                 if r.status_code>=400:
                     raise provider_error(r,provider)
-                data=r.json();choice=data['choices'][0]
+                data=r.json()
+                with s.db() as c:appapi.record_usage(c,model,data)
+                choice=data['choices'][0]
                 if choice.get('finish_reason')=='content_filter' or choice.get('message',{}).get('refusal'):
                     raise ProviderError(provider,403,'policy_or_privacy')
                 raw=choice['message']['content']
@@ -845,7 +861,11 @@ def app_telegram_callback(request:Request):
         log.warning('App login refused | via=telegram')
         return HTMLResponse(appauth.message_page('Kirish rad etildi: bu ilova faqat bot egasi uchun.'),403)
     log.info('App login | via=telegram')
-    return RedirectResponse(appauth.CALLBACK+'?token='+appauth.make_token(TOKEN,params['id'],'telegram'),302)
+    from urllib.parse import urlencode
+    name=(params.get('first_name','')+' '+params.get('last_name','')).strip()[:80]
+    q={'token':appauth.make_token(TOKEN,params['id'],'telegram'),'name':name}
+    if params.get('photo_url','').startswith('https://'):q['photo']=params['photo_url'][:500]
+    return RedirectResponse(appauth.CALLBACK+'?'+urlencode(q),302)
 @app.post('/api/app/google')
 async def app_google(data:dict):
     email=await appauth.google_email(client,str(data.get('id_token','')))
@@ -857,7 +877,58 @@ async def app_google(data:dict):
 @app.get('/api/app/config')
 def app_config():
     # Public, non-secret: lets the phone app start Google/Telegram login without rebuilding.
-    return {'google_client_id':appauth.google_client_id(),'google_enabled':bool(appauth.google_client_id() and appauth.google_emails()),'telegram_bot':bot_username,'version':VERSION}
+    return {'google_client_id':appauth.google_client_id(),'google_enabled':bool(appauth.google_client_id() and appauth.google_emails()),'telegram_bot':bot_username,'version':VERSION,
+            'firebase':appapi.firebase_app_config() if appapi.push_ready() else None}
+@app.get('/api/app/stats',dependencies=[Depends(auth)])
+def app_stats(days:int=90):
+    with s.db() as c:return appapi.stats_summary(c,days)
+_balance={'at':0,'value':None}
+async def openrouter_balance():
+    if PROVIDER!='openrouter' or not KEY:return None
+    if time.time()-_balance['at']<300:return _balance['value']
+    try:
+        r=await client.get(BASE+'/credits',headers={'Authorization':'Bearer '+KEY},timeout=15)
+        d=r.json().get('data',{}) if r.status_code==200 else {}
+        v={'total_credits':d.get('total_credits'),'total_usage':d.get('total_usage')} if d else None
+    except Exception:v=None
+    _balance.update(at=time.time(),value=v);return v
+@app.get('/api/app/usage',dependencies=[Depends(auth)])
+async def app_usage(days:int=30):
+    with s.db() as c:u=appapi.usage_summary(c,days);u['daily_limit']=int(s.get(c,'max_daily'))
+    u['balance']=await openrouter_balance();u['provider']=PROVIDER;return u
+@app.get('/api/app/ai',dependencies=[Depends(auth)])
+def app_ai():
+    a=ai_conf()
+    presets=[x for x in dict.fromkeys([MODEL,COMPLEX_MODEL,a['model'],a['complex_model']]) if x]
+    return {**a,'provider':PROVIDER,'env_model':MODEL,'env_complex_model':COMPLEX_MODEL,'presets':presets,'efforts':list(appapi.EFFORTS),'routing_active':smart_routing_enabled()}
+@app.post('/api/app/ai',dependencies=[Depends(auth)])
+def app_ai_save(data:dict):
+    with s.db() as c:
+        for k in ('model','complex_model'):
+            if k in data:
+                v=str(data[k] or '').strip()
+                if v and (len(v)>100 or not appapi.MODEL_RE.match(v)):raise HTTPException(422,'Model nomi noto‘g‘ri')
+                appapi.put(c,'ai_'+k,v)
+        if 'routing' in data:
+            if data['routing'] not in ('on','off'):raise HTTPException(422)
+            appapi.put(c,'ai_routing',data['routing'])
+        if 'effort' in data:
+            if data['effort'] not in appapi.EFFORTS+('',):raise HTTPException(422)
+            appapi.put(c,'ai_effort',data['effort'])
+        s.event(c,'ai_settings','',json.dumps({k:data[k] for k in data if k in ('model','complex_model','routing','effort')}))
+    log.info('AI settings changed from app');return app_ai()
+@app.post('/api/app/push-token',dependencies=[Depends(auth)])
+def app_push_token(data:dict):
+    tok=str(data.get('token','')).strip()
+    if not 20<=len(tok)<=4096:raise HTTPException(422)
+    with s.db() as c:
+        if data.get('enabled',True) is False:c.execute('DELETE FROM push_tokens WHERE token=?',(tok,))
+        else:c.execute('INSERT OR IGNORE INTO push_tokens VALUES(?,?)',(tok,s.now()))
+    return {'ok':True,'push_ready':appapi.push_ready()}
+@app.post('/api/app/push-test',dependencies=[Depends(auth)])
+async def app_push_test():
+    n=await appapi.send_push(client,s.db,'Student Kerek','Bildirishnomalar ishlayapti ✅')
+    return {'sent':n,'push_ready':appapi.push_ready()}
 @app.get('/api/app/me',dependencies=[Depends(auth)])
 def app_me():return {'ok':True,'version':VERSION}
 @app.middleware('http')
@@ -885,7 +956,7 @@ def chat_detail(chat:str):
 @app.post('/api/settings',dependencies=[Depends(auth)])
 def settings(data:dict):
     with s.db() as c:
-        for k in ('mode','delay','cooldown','notifications','style','examples','max_daily'):
+        for k in ('mode','delay','cooldown','notifications','push','style','examples','max_daily'):
             if k not in data:continue
             v=data[k]
             if k=='mode' and v not in ('auto','review','off'):raise HTTPException(422)
@@ -893,7 +964,7 @@ def settings(data:dict):
                 try:v=int(v)
                 except Exception:raise HTTPException(422)
                 if not (5<=v<=300 if k!='max_daily' else 1<=v<=1000):raise HTTPException(422)
-            if k=='notifications' and v not in ('on','off'):raise HTTPException(422)
+            if k in ('notifications','push') and v not in ('on','off'):raise HTTPException(422)
             if k in ('style','examples') and (not isinstance(v,str) or len(v)>8000):raise HTTPException(422)
             s.put(c,k,v)
         if data.get('mode')=='off':c.execute('UPDATE chats SET due=0,rev=rev+1');c.execute("UPDATE drafts SET state='stale' WHERE state='pending'")
@@ -942,7 +1013,7 @@ def manual_order(data:dict):
     with s.db() as c:
         ch=s.one(c,'SELECT * FROM chats WHERE id=?',(chat,));r=s.one(c,'SELECT * FROM rates WHERE code=?',(d.get('service',''),));service=r['name'] if r else str(data.get('service_name',''))[:100];unit=r['unit'] if r else 'dona'
         if not service or not (name or ch):raise HTTPException(422)
-        oid=c.execute('INSERT INTO orders(chat,name,service,topic,quantity,unit,language,deadline,notes,total,created,quote_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(chat,name or ch['name'],service,d['topic'],d['quantity'],unit,d['language'],d['deadline'],d.get('notes',''),total,s.now(),'manual:'+uuid.uuid4().hex)).lastrowid
+        oid=c.execute('INSERT INTO orders(chat,name,service,topic,quantity,unit,language,deadline,notes,total,created,quote_key,due) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(chat,name or ch['name'],service,d['topic'],d['quantity'],unit,d['language'],d['deadline'],d.get('notes',''),total,s.now(),'manual:'+uuid.uuid4().hex,appapi.parse_due(d['deadline']))).lastrowid
         if ch:
             c.execute("UPDATE chats SET stage='accepted',details='{}',quote='',due=0,rev=rev+1,reason='' WHERE id=?",(chat,))
             c.execute("UPDATE drafts SET state='stale' WHERE chat=? AND state='pending'",(chat,))
@@ -957,6 +1028,9 @@ def order(oid:int,data:dict):
         if 'paid' in data:
             if type(data['paid']) is not bool:raise HTTPException(422)
             c.execute('UPDATE orders SET paid=? WHERE id=?',(int(data['paid']),oid))
+        if 'due' in data:
+            try:c.execute('UPDATE orders SET due=? WHERE id=?',(appapi.due_value(data['due']),oid))
+            except (ValueError,TypeError):raise HTTPException(422,'Sana noto‘g‘ri')
         if data.get('archive') is True:c.execute('UPDATE orders SET archived=1 WHERE id=?',(oid,))
     return {'ok':True}
 @app.post('/api/archive',dependencies=[Depends(auth)])

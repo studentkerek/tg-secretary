@@ -6,7 +6,7 @@ load_dotenv()
 BASE = Path(os.getenv('DB_PATH','./secretary.db')).resolve().parent
 PATH = BASE / 'student_kerek_v10.db'
 RATES = [('referat','Referat','bet',1000),('referat_special','Matematika / qoraqalpoq tili referati','bet',1200),('kurs','Kurs ishi','bet',3000),('ppt','Prezentatsiya','slayd',1000),('ppt_complex','Murakkab prezentatsiya','slayd',1500),('maqola','Maqola','bet',10000),('tezis','Tezis','bet',7000),('crossword','Krossvord','savol',1000),('metod','Metodlar to‘plami','dona',20000),('lesson','Dars ishlanmasi','dona',25000),('guide','Metodik qo‘llanma','dona',250000),('retrain','Qayta tayyorlash','dona',45000)]
-DEFAULTS={'mode':'review','delay':'15','cooldown':'15','notifications':'on','style':'','examples':'','offset':'0','migration':'','max_daily':'150'}
+DEFAULTS={'mode':'review','delay':'15','cooldown':'15','notifications':'on','style':'','examples':'','offset':'0','migration':'','max_daily':'150','push':'on'}
 FIELDS=('service','topic','quantity','language','deadline','notes','extra_codes')
 @contextmanager
 def db():
@@ -36,6 +36,8 @@ def init():
         CREATE TABLE IF NOT EXISTS calls(day TEXT PRIMARY KEY,n INTEGER);
         CREATE TABLE IF NOT EXISTS legacy_orders(id INTEGER PRIMARY KEY,payload TEXT);
         ''')
+        from . import appapi
+        appapi.migrate(c)
         c.executemany('INSERT OR IGNORE INTO settings VALUES(?,?)',DEFAULTS.items())
         c.executemany('INSERT OR IGNORE INTO rates(code,name,unit,price) VALUES(?,?,?,?)',RATES)
         c.executemany('INSERT OR IGNORE INTO extras(code,name,price) VALUES(?,?,?)',[('screens','Skrinshotlar',2000),('formula','Murakkab formulalar',2000),('footnote','Maxsus snoskalar',1500),('design','Maxsus dizayn',1500)])
@@ -92,7 +94,9 @@ def quote_text(q,lang):
 def accept(c,ch):
     if ch['stage']!='quoted' or not ch['quote']:return None
     q=json.loads(ch['quote']); key=f"{ch['id']}:{ch['quote_rev']}"
-    cur=c.execute('INSERT OR IGNORE INTO orders(chat,name,service,topic,quantity,unit,language,deadline,notes,total,created,quote_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(ch['id'],ch['name'],q['service_name'],q['topic'],q['quantity'],q['unit'],q['language'],q['deadline'],q.get('notes',''),q['total'],now(),key))
+    from .appapi import parse_due
+    t=now()
+    cur=c.execute('INSERT OR IGNORE INTO orders(chat,name,service,topic,quantity,unit,language,deadline,notes,total,created,quote_key,due) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(ch['id'],ch['name'],q['service_name'],q['topic'],q['quantity'],q['unit'],q['language'],q['deadline'],q.get('notes',''),q['total'],t,key,parse_due(q['deadline'],t)))
     c.execute("UPDATE chats SET stage='accepted',quote='',details='{}',reason='' WHERE id=?",(ch['id'],));return cur.lastrowid if cur.rowcount else None
 
 

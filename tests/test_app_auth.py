@@ -50,7 +50,9 @@ def test_telegram_login_page_and_callback():
     assert 'data-telegram-login="student_kerek_bot"' in page and 'https://kerek.up.railway.app/app/telegram-callback' in page
     r=c.get('/app/telegram-callback',params=tg_params(),follow_redirects=False)
     assert r.status_code==302 and r.headers['location'].startswith('studentkerek://auth?token=')
-    tok=r.headers['location'].split('token=')[1];assert appauth.check_token(BOT,tok)['via']=='telegram'
+    from urllib.parse import urlparse,parse_qs
+    q=parse_qs(urlparse(r.headers['location']).query)
+    assert appauth.check_token(BOT,q['token'][0])['via']=='telegram' and q['name']==['Ndepy']
     assert c.get('/app/telegram-callback',params=tg_params(uid=5),follow_redirects=False).status_code==403
 
 def google_mock(payload,status=200):
